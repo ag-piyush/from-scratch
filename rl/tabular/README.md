@@ -47,3 +47,21 @@ uv run pytest rl/tabular/test_dp.py -k "sweep_counts or policy_iteration_gridwor
 **Gotcha:** my first `policy_eval_iterative` called `ops.T_pi(p, R, pi, gamma, v)`, swapping v and γ. Inside `q_from_v`, `p @ v` became `p @ 0.9`, and `@` refuses a 0-d operand (`ValueError: matmul: Input operand 1 does not have enough dimensions`). That was lucky: with `*` instead of `@`, the swap would have broadcast silently. Passing `gamma=gamma` by keyword rules it out. I had also left out the `raise` after the loop, so running out of sweeps returned `None`. The max-sweeps test caught it.
  
 **References:** Sutton & Barto, 2nd ed. (2018), §4.1–4.3 ([PDF](http://incompleteideas.net/book/RLbook2020.pdf)).
+
+## Value iteration
+ 
+**What it is:** `value_iteration` sweeps T\* until a sweep's largest change drops below tol, two-array or in-place like `policy_eval_iterative`, then returns the policy that is greedy in the final v. It is policy iteration with every evaluation cut to one sweep: improving greedily and then sweeping once with that policy is exactly one application of T\*.
+ 
+**Checked against:** one sweep against T\*(v0) and against one step of truncated policy iteration; the 19 Nov hand table on the 3-state MDP (V(A) = 1, 9, 9.1, 9.19, 9.271, with the greedy action going wrong after sweep 1); the stopping bound γ/(1 − γ)·tol against v\* on Figure 3.5 and a random MDP (two-array, in-place, shuffled order); and brute force over all 81 deterministic policies of random 4-state, 3-action MDPs.
+ 
+```bash
+uv run pytest rl/tabular/test_value_iteration.py
+uv run pytest rl/tabular/test_value_iteration.py -k sweep_counts -s
+```
+ 
+**Result:** 32/32 pass (180/180 for the folder). From v0 = 0, the tiny MDP takes 113 sweeps at tol = 1e-6 and stops with V(A) 8.3e-6 short of 10. That's 20 fewer than evaluating π_stay (133), because sweep 2 picks go and jumps V(A) to 9 instead of 1.9: a head start of 8.1×, worth ln 8.1 / ln(1/0.9) ≈ 20 sweeps. On the gridworld at tol = 1e-8, two-array takes 198 sweeps and in-place (index order) 42, with errors against v\* of 2.1e-8 (0.24 × the bound γ/(1 − γ)·tol = 9e-8) and 9.2e-9 (0.10 ×). Policy iteration needs only 3 evaluations, but each one is a 25 × 25 linear solve. The two-array count lands exactly on the contraction bound, unlike the 134 sweeps for the random policy. The best plans loop through A (A → A′ → three moves north → A) on deterministic moves, so nothing averages the change away: the +10 arrives at step k with weight exactly 0.9^(k−1), and the change in sweep k is exactly 10 · 0.9^(k−1). In index order, a single in-place sweep carries the update around that whole 5-step loop, because each cell on the way back up reads the cell above it, which was already updated in that sweep. So the change shrinks by about γ⁵ ≈ 0.59 per sweep: 198 / 5 ≈ 40.
+ 
+**Gotcha:** the greedy policy isn't a safe stopping signal in value iteration. On the tiny MDP, after sweep 1 V(A) = 1 is still a big underestimate, so the greedy action at A flips to go (worth 9) before settling back on stay (worth 10). In policy iteration, a stable policy proves optimality because v is that policy's exact value. Here v is only partly converged, so the policy can get worse between sweeps, and a policy that looks stable can still be wrong. So the loop stops on the value change, and the policy is built once, from the final v.
+ 
+**References:** Sutton & Barto, 2nd ed. (2018), §4.4 ([PDF](http://incompleteideas.net/book/RLbook2020.pdf)).
+ 

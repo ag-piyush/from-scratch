@@ -89,3 +89,32 @@ def policy_iteration(p, R, gamma, pi0=None, tol=1e-9, max_iters=1000):
             return pi, v, n
         pi = pi_new
     raise RuntimeError(f"no stable policy after {max_iters} evaluations")
+
+def value_iteration(p, R, gamma, tol, in_place=False, order=None, v0=None,
+                    max_sweeps=100_000):
+    """Sweep T_star until a sweep's largest change is < tol, then act greedily in the final v.
+
+    in_place=False: two-array, one application of T_star per sweep (order ignored).
+    in_place=True: update v[s] one state at a time, in `order` (default 0..S-1).
+    Starts from v0 (zeros if None) and leaves it unchanged.
+    Returns (pi, v, n_sweeps): pi = greedy_policy(q_from_v(p, R, v, gamma)) from the final v,
+    no pi_current; v float (S,); n_sweeps a Python int counting the stopping sweep.
+    Raises RuntimeError after max_sweeps sweeps without reaching tol.
+    """
+    S, A = R.shape
+    v = np.zeros(S) if v0 is None else np.array(v0, dtype=float)
+
+    for sweep in range(max_sweeps):
+        v_old = v.copy()
+        if in_place:
+            if order is None:
+                order = np.arange(S)
+            for s in order:
+                v[s] = ops.T_star(p, R, v, gamma)[s]      
+        else:
+            v = ops.T_star(p, R, v, gamma)                
+        max_change = np.max(np.abs(v - v_old))
+        if max_change < tol:
+            pi = greedy_policy(ops.q_from_v(p, R, v, gamma=gamma))
+            return pi, v, sweep + 1
+    raise RuntimeError(f"no convergence after {max_sweeps} sweeps")
