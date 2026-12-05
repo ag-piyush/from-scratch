@@ -64,4 +64,32 @@ uv run pytest rl/tabular/test_value_iteration.py -k sweep_counts -s
 **Gotcha:** the greedy policy isn't a safe stopping signal in value iteration. On the tiny MDP, after sweep 1 V(A) = 1 is still a big underestimate, so the greedy action at A flips to go (worth 9) before settling back on stay (worth 10). In policy iteration, a stable policy proves optimality because v is that policy's exact value. Here v is only partly converged, so the policy can get worse between sweeps, and a policy that looks stable can still be wrong. So the loop stops on the value change, and the policy is built once, from the final v.
  
 **References:** Sutton & Barto, 2nd ed. (2018), §4.4 ([PDF](http://incompleteideas.net/book/RLbook2020.pdf)).
+
+## TD(0) vs constant-α Monte Carlo
  
+**What it is:** model-free prediction, learning V from sampled episodes with no access to `p` or `R`. `td0_update` moves V(s) toward r + γ·V(s′) after every step (online, bootstrapping from its own estimate). `mc_update` waits for the episode to end and moves V(s) toward the actual return G (every-visit, constant α). `random_walk.py` is the 5-state random walk from Sutton & Barto Example 6.2, and `learning_curve` tracks the RMS error against its exact values, episode by episode.
+ 
+**Checked against:** hand-worked episodes (C → D → E → exit right: TD moves only E, MC moves C, D and E to 0.55; an online-ordering case where a later step reads a value changed earlier in the same episode; a γ = 0.9 chain with a reward on every step); every-visit updates on a repeated state; the walk's exit probability and mean episode length against the fair-coin values (9 steps for n = 5, 100 for n = 19); the exact values against the Bellman equation; and each learning curve against a replay of the same episodes through the update functions.
+ 
+```bash
+uv run pytest rl/tabular/test_td.py
+uv run pytest rl/tabular/test_td.py -k report -s
+```
+ 
+**Result:** 33/33 pass (213/213 for the folder). Mean RMS error over A–E across 100 paired runs (in run r, every setting sees the same episodes), with v starting at 0.5:
+ 
+| Setting | Episode 10 | Episode 100 (± SE) |
+|---|---|---|
+| TD(0), α = 0.05 | 0.175 | 0.037 ± 0.002 |
+| TD(0), α = 0.1 | 0.129 | 0.057 ± 0.002 |
+| TD(0), α = 0.15 | 0.096 | 0.071 ± 0.003 |
+| MC, α = 0.01 | 0.214 | 0.098 ± 0.002 |
+| MC, α = 0.02 | 0.199 | 0.082 ± 0.004 |
+| MC, α = 0.03 | 0.190 | 0.092 ± 0.005 |
+| MC, α = 0.04 | 0.184 | 0.104 ± 0.005 |
+ 
+Every TD(0) setting is below every MC setting at every checkpoint from episode 1 on. At episode 100, even TD's smallest step size beats MC's largest: 0.037 vs 0.104, about 12 standard errors apart. With constant α the error levels off instead of reaching 0: TD(0) at α = 0.1 sits at 0.05–0.06 from episode 25, and MC at α = 0.04 at about 0.10 from episode 50. A larger α learns faster early and settles higher. TD(0) at α = 0.15 dips to 0.055 at episode 25, then rises back to about 0.07. Prediction vs outcome: both predictions (true values i/6 for A–E; TD lower early and late; constant α levels off) were answered on request, and the run matched them.
+ 
+**Gotcha:** `learning_curve` started from `np.full(n_states + 2, v_init)`, which put 0.5 in both terminal entries too. At first nothing looked wrong: `rms_error` skips the terminals, so the starting error was right, and the MC replay test passed, because MC's target is built from rewards alone and never reads v. TD(0) does read it. On the last step its target is r + V(terminal), so exiting left was worth 0.5 instead of 0, and exiting right 1.5 instead of 1. TD then learns a line shifted up by 0.5 everywhere, and its error climbs toward 0.5 instead of falling. The TD replay test and the report caught it. A terminal state's value has to be 0 because nothing comes after it; the +1 belongs to the reward for stepping onto the right end. An earlier slip: `v.copy()` in both updates kept an int array's dtype, so adding 0.5 to an entry was silently truncated to 0.
+ 
+**References:** Sutton & Barto, 2nd ed. (2018), §6.1–6.2 and Example 6.2 ([PDF](http://incompleteideas.net/book/RLbook2020.pdf)).
