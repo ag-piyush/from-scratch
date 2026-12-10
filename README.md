@@ -19,13 +19,14 @@ Every component here is written from a blank file in PyTorch or NumPy and comes 
 | Iterative policy evaluation and policy iteration | `rl/tabular` | Hand-worked sweep counts on a 3-state MDP, the stopping bound γ/(1 − γ)·tol vs the linear solve, the policy improvement theorem, v\* (Figure 3.5), brute force over every deterministic policy of a small random MDP | ✅ done |
 | Value iteration | `rl/tabular` | One sweep vs T\* and vs one step of truncated policy iteration, the hand-worked table on a 3-state MDP, sweep counts vs the contraction bound, the stopping bound γ/(1 − γ)·tol vs v\* (Figure 3.5), brute force over every deterministic policy of small random MDPs | ✅ done |
 | TD(0) vs constant-α Monte Carlo (random walk) | `rl/tabular` | Hand-worked episodes (online TD(0) vs MC), every-visit updates, the walk's exit probability and mean episode length vs a fair coin, exact values vs the Bellman equation, learning curves vs a replay of the same episodes | ✅ done |
+| SARSA, Q-learning and Expected Sarsa (Cliff Walking) | `rl/tabular` | Hand-worked targets and a scripted episode for all three methods, every grid transition vs the rules, ε-greedy frequencies (ties included), Expected Sarsa as SARSA averaged over a′ and as Q-learning at ε = 0, training vs a replay of the same episodes | ✅ done |
  
 ## Layout
  
 ```
 transformer/     attention, GPT, sampling and decoding, KV cache
 tokenization/    BPE
-rl/              tabular policy evaluation, policy iteration, value iteration and TD(0), DQN, PPO, IQL, Decision Transformer
+rl/              tabular policy evaluation, policy iteration, value iteration, TD(0) and TD control (SARSA, Q-learning), DQN, PPO, IQL, Decision Transformer
 post_training/   GRPO objective, LoRA
 gpu_kernels/     Triton kernels
 ```

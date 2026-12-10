@@ -93,3 +93,28 @@ Every TD(0) setting is below every MC setting at every checkpoint from episode 1
 **Gotcha:** `learning_curve` started from `np.full(n_states + 2, v_init)`, which put 0.5 in both terminal entries too. At first nothing looked wrong: `rms_error` skips the terminals, so the starting error was right, and the MC replay test passed, because MC's target is built from rewards alone and never reads v. TD(0) does read it. On the last step its target is r + V(terminal), so exiting left was worth 0.5 instead of 0, and exiting right 1.5 instead of 1. TD then learns a line shifted up by 0.5 everywhere, and its error climbs toward 0.5 instead of falling. The TD replay test and the report caught it. A terminal state's value has to be 0 because nothing comes after it; the +1 belongs to the reward for stepping onto the right end. An earlier slip: `v.copy()` in both updates kept an int array's dtype, so adding 0.5 to an entry was silently truncated to 0.
  
 **References:** Sutton & Barto, 2nd ed. (2018), §6.1–6.2 and Example 6.2 ([PDF](http://incompleteideas.net/book/RLbook2020.pdf)).
+
+## SARSA vs Q-learning vs Expected Sarsa (Cliff Walking)
+ 
+**What it is:** model-free control. Without `p` there is no `q_from_v`, so these methods learn Q(s, a) directly from experience and act ε-greedily on it. All three take the same step, Q(s, a) += α·(target − Q(s, a)), and differ only in the target: SARSA uses r + γ·Q(s′, a′) with the action a′ it will actually take next, Q-learning uses r + γ·max Q(s′, ·), and Expected Sarsa uses r + γ times the ε-greedy average of Q(s′, ·). `cliff_walking.py` is the 4 × 12 grid from Sutton & Barto Example 6.6.
+ 
+**Checked against:** hand-worked targets on one row of Q; a scripted three-step episode (a wall bump, then a step whose next action is exploratory) worked by hand for all three methods, including the order in which the next action is chosen; the step into G never bootstrapping from G's row; every transition of the grid against the rules; ε-greedy frequencies, ties included, within 4.5 standard errors; Expected Sarsa as SARSA's target averaged over a′, and as Q-learning at ε = 0; training against a replay of the same episodes.
+ 
+```bash
+uv run pytest rl/tabular/test_td_control.py
+uv run pytest rl/tabular/test_td_control.py -k report -s
+```
+ 
+**Result:** 62/62 pass (275/275 for the folder). Mean return per training episode (ε-greedy exploration included) over 50 runs of 500 episodes, α = 0.5, ε = 0.1, Q starting at 0:
+ 
+| Method | Episodes 1–10 | 11–50 | 51–100 | 101–500 (± SE) |
+|---|---|---|---|---|
+| SARSA | −329.2 | −54.0 | −31.7 | −27.1 ± 0.4 |
+| Q-learning | −325.2 | −63.5 | −51.3 | −49.6 ± 0.5 |
+| Expected Sarsa | −288.3 | −44.2 | −22.9 | −20.9 ± 0.1 |
+ 
+Greedy path after training (ε = 0): Q-learning 13 steps in all 50 runs, along the row just above the cliff; Expected Sarsa 15 steps in all 50, one row higher; SARSA 17 steps (the top row) in 40, 19 in 1, and no G within 100 steps in 9. Q-learning learns the best greedy path but earns the least while training: its target assumes greedy play next, yet it keeps exploring along the edge, where a random step down (ε/4 = 2.5% per step, over 10 cells) costs about 0.29 falls, roughly −31, per episode. SARSA and Expected Sarsa learn the values of the ε-greedy policy itself, exploration included, so they walk a row where a random "down" is harmless. Expected Sarsa averages over a′ instead of sampling it: the best return at every stage, with a quarter of SARSA's spread. SARSA's sampled a′ with α = 0.5 keeps its Q noisy, which likely explains both its extra row (a recent −100 sample weighs heavily, as with constant-α MC in #9) and its 9 broken greedy paths (a wall bump on the top row, or two cells pointing at each other, becomes a loop that ε-greedy escapes by chance but ε = 0 never does). Prediction vs outcome: both predictions were worked on request and matched: Q-learning −45 to −50 (got −49.6), SARSA −20 to −30 (−27.1), Expected Sarsa a bit above SARSA (−20.9); paths 13 steps vs a row or two higher.
+ 
+**Gotcha:** my cliff check was `START <= s_next < GOAL`, which counts S (36) itself as a cliff cell. Every move that lands on S paid −100: a wall bump at S (west or south) and the ordinary move south from 24. The hand-written step cases and the every-transition test caught it; the cliff is 37–46, so the lower bound has to be strict. Also worth knowing: ε-greedy through `np.argmax` breaks ties to the first action, and with Q starting at 0 every new state is a four-way tie, so each would go north 92.5% of the time instead of 25%. Splitting 1 − ε over all tied actions fixes it.
+ 
+**References:** Sutton & Barto, 2nd ed. (2018), §6.4–6.7 and Example 6.6 ([PDF](http://incompleteideas.net/book/RLbook2020.pdf)).
