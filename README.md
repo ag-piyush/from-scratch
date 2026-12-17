@@ -20,6 +20,7 @@ Every component here is written from a blank file in PyTorch or NumPy and comes 
 | Value iteration | `rl/tabular` | One sweep vs T\* and vs one step of truncated policy iteration, the hand-worked table on a 3-state MDP, sweep counts vs the contraction bound, the stopping bound γ/(1 − γ)·tol vs v\* (Figure 3.5), brute force over every deterministic policy of small random MDPs | ✅ done |
 | TD(0) vs constant-α Monte Carlo (random walk) | `rl/tabular` | Hand-worked episodes (online TD(0) vs MC), every-visit updates, the walk's exit probability and mean episode length vs a fair coin, exact values vs the Bellman equation, learning curves vs a replay of the same episodes | ✅ done |
 | SARSA, Q-learning and Expected Sarsa (Cliff Walking) | `rl/tabular` | Hand-worked targets and a scripted episode for all three methods, every grid transition vs the rules, ε-greedy frequencies (ties included), Expected Sarsa as SARSA averaged over a′ and as Q-learning at ε = 0, training vs a replay of the same episodes | ✅ done |
+| DQN core: Q-network, TD target, semi-gradient loss, ε-greedy | `rl/dqn` | A hand-worked linear Q (target 3.7, one SGD step moves only b_R by 0.85), no gradient through the frozen target, terminal transitions, batch mean, ε-greedy frequencies | 🚧 core done, CartPole run next |
  
 ## Layout
  
