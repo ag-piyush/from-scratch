@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nnviz</title>
+<style>
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Inter, sans-serif;
+  --label: rgba(255,255,255,0.85); --label2: rgba(235,235,245,0.6);
+  --sep: rgba(84,84,88,0.6); --bg: #000; --bg2: #1C1C1E; --fill: rgba(118,118,128,0.24);
+  --accent: #0A84FF; --act: #0A84FF; --grad: #FF9F0A; --up: #40C8E0; --down: #FF375F;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--label); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, select:focus-visible { outline: 3px solid rgba(10,132,255,0.6); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+.bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 12px 24px; background: rgba(30,30,30,0.72); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px); border-bottom: 0.5px solid var(--sep); }
+.bar h1 { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600; }
+.pick { position: relative; display: inline-flex; align-items: center; }
+.pick select { appearance: none; -webkit-appearance: none; background: transparent; border: 0; color: var(--label2); font: inherit; font-size: 13px; line-height: 18px; padding: 0 18px 0 0; cursor: pointer; font-variant-numeric: tabular-nums; }
+.pick select option { color: #000; }
+.pick svg { position: absolute; right: 2px; pointer-events: none; color: var(--label2); }
+.seg { display: inline-flex; flex-wrap: wrap; padding: 2px; gap: 2px; border-radius: 12px; background: var(--fill); }
+.seg button { min-height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: var(--label); font-size: 13px; }
+.seg button[aria-pressed="true"] { background: #636366; color: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+.ctl { display: flex; gap: 8px; }
+.round { width: 44px; height: 44px; border-radius: 22px; border: 0; background: var(--fill); display: inline-flex; align-items: center; justify-content: center; }
+.round.primary { background: var(--accent); color: #fff; }
+
+main { max-width: 1440px; margin: 0 auto; padding: 40px 24px 48px; display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start; }
+.stage { flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+.head h2 { margin: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.3px; }
+.head p { margin: 4px 0 0; font-size: 15px; line-height: 20px; color: var(--label2); max-width: 640px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: var(--label2); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.foot { margin: 0; font-size: 13px; line-height: 18px; color: var(--label2); }
+#net svg { display: block; width: 100%; height: auto; }
+
+aside { flex: 1 1 340px; max-width: 420px; min-width: 0; display: flex; flex-direction: column; gap: 32px; }
+.group { display: flex; flex-direction: column; gap: 8px; }
+.group h3 { margin: 0; padding: 0 16px; font-size: 13px; font-weight: 400; letter-spacing: 0.02em; text-transform: uppercase; color: var(--label2); }
+.list { background: var(--bg2); border-radius: 12px; padding-left: 16px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 10px 16px 10px 0; border-bottom: 0.5px solid var(--sep); font-size: 15px; }
+.row:last-child { border-bottom: 0; }
+.row span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.empty { max-width: 520px; margin: 120px auto; padding: 0 24px; text-align: center; color: var(--label2); font-size: 15px; line-height: 22px; }
+.empty h2 { color: var(--label); font-size: 22px; margin: 0 0 8px; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--label); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1 id="title">nnviz</h1>
+    <div class="pick"><label class="vh" for="rec">Recorded step</label><select id="rec"></select><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div>
+  </div>
+  <div id="stages" class="seg" role="group" aria-label="Stage"></div>
+  <div class="ctl">
+    <button id="prev" class="round" type="button" aria-label="Previous stage"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14l-10-7z"/></svg></button>
+    <button id="play" class="round primary" type="button" aria-label="Play"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="playIcon" d="M7 4.5v15l12.5-7.5z"/></svg></button>
+    <button id="next" class="round" type="button" aria-label="Next stage"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10-7z"/></svg></button>
+  </div>
+</header>
+
+<main id="main" hidden>
+  <section class="stage">
+    <div class="head">
+      <div><h2 id="sname"></h2><p id="snote"></p></div>
+      <div id="legend" class="legend"></div>
+    </div>
+    <div id="net"></div>
+    <p class="foot" id="foot"></p>
+  </section>
+  <aside id="panel" aria-label="Values for this stage"></aside>
+</main>
+<div id="empty" class="empty"><h2>Waiting for the first record</h2><p id="emptyText">Start training with a <code>Tracer</code> attached. A record appears here every few steps.</p></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const C = { act: "#0A84FF", grad: "#FF9F0A", up: "#40C8E0", down: "#FF375F",
+            label: "rgba(255,255,255,0.85)", label2: "rgba(235,235,245,0.6)" };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (v) => {
+  if (v === null || v === undefined || Number.isNaN(v)) return "";
+  const a = Math.abs(v);
+  let s = a === 0 ? "0" : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.001 ? v.toFixed(3) : v.toExponential(1);
+  return s.replace("-", "\u2212");
+};
+const signed = (v) => (v > 0 ? "+" : "") + fmt(v);
+
+let header = null, records = [], ri = 0, si = 0, timer = null, lastText = "";
+
+// ---------- network ----------
+function layout() {
+  const n = header.shown.length, X = [], Y = [];
+  for (let k = 0; k < n; k++) {
+    X.push(Math.round(170 + k * (530 / (n - 1 || 1))));
+    const m = header.shown[k].length, sp = m === 1 ? 0 : Math.min(132, 322 / (m - 1));
+    Y.push(Array.from({ length: m }, (_, i) => Math.round(224 + (i - (m - 1) / 2) * sp)));
+  }
+  return { X, Y };
+}
+
+function edgePaths(X, Y, mats, colorOf, maxW = 3.2) {
+  // mats[k][o][i]: value on the edge from shown unit i (column k) to shown unit o (column k+1)
+  let out = "";
+  mats.forEach((m, k) => {
+    let mx = 0;
+    m.forEach((r) => r.forEach((v) => (mx = Math.max(mx, Math.abs(v)))));
+    const bins = {};
+    m.forEach((r, o) => r.forEach((v, i) => {
+      const t = mx > 0 ? Math.abs(v) / mx : 0;
+      const key = t < 1e-9 ? "z" : colorOf(v) + "|" + Math.min(5, Math.floor(t * 6));
+      (bins[key] = bins[key] || []).push(`M${X[k]} ${Y[k][i]}L${X[k + 1]} ${Y[k + 1][o]}`);
+    }));
+    Object.keys(bins).sort().forEach((key) => {
+      if (key === "z") { out += `<path d="${bins[key].join("")}" stroke="rgba(255,255,255,0.07)" stroke-width="1" fill="none"/>`; return; }
+      const [col, b] = key.split("|"), t = (+b + 0.5) / 6;
+      out += `<path d="${bins[key].join("")}" stroke="${col}" stroke-opacity="${(0.18 + 0.8 * t ** 0.8).toFixed(2)}" stroke-width="${(0.8 + (maxW - 0.8) * t).toFixed(2)}" stroke-linecap="round" fill="none"/>`;
+    });
+  });
+  return out;
+}
+
+function drawNet(st, fallbackActs) {
+  const { X, Y } = layout(), last = X.length - 1;
+  const acts = st.acts || fallbackActs;
+  let edges = "", nodes = "", labels = "";
+  const mode = st.mode;
+
+  if (mode === "forward" && acts) {
+    const contrib = st.w.map((m, k) => m.map((r) => r.map((w, i) => w * acts[k][i])));
+    edges = edgePaths(X, Y, contrib, () => C.act, 2.6);
+  } else if (mode === "backward") {
+    edges = edgePaths(X, Y, st.g_w, () => C.grad);
+  } else if (mode === "update") {
+    edges = edgePaths(X, Y, st.dw, (v) => (v >= 0 ? C.up : C.down));
+  } else {
+    const w = (records[ri].stages.find((s) => s.w) || {}).w;
+    if (w) edges = edgePaths(X, Y, w.map((m) => m.map((r) => r.map(() => 0))), () => C.act);
+  }
+
+  for (let k = 0; k <= last; k++) {
+    const a = acts ? acts[k] : null;
+    const mx = a ? Math.max(...a.map(Math.abs), 1e-12) : 1;
+    const g = mode === "backward" ? st.g_unit[k] : null;
+    const gm = g ? Math.max(...g.map(Math.abs), 1e-12) : 1;
+    const r = k === 0 ? 15 : k === last ? 17 : 13;
+    Y[k].forEach((y, j) => {
+      const v = a ? a[j] : null;
+      const off = a && k > 0 && k < last && v === 0;
+      if (off) {
+        nodes += `<circle cx="${X[k]}" cy="${y}" r="${r}" fill="#000" stroke="rgba(235,235,245,0.35)" stroke-width="1" stroke-dasharray="2.5 3"/>`;
+      } else {
+        const op = a ? (k === last ? 0.75 : 0.2 + 0.75 * Math.abs(v) / mx) : 0.15;
+        nodes += `<circle cx="${X[k]}" cy="${y}" r="${r}" fill="#1C1C1E"/><circle cx="${X[k]}" cy="${y}" r="${r}" fill="${C.act}" fill-opacity="${op.toFixed(2)}"/>`;
+      }
+      if (g && g[j] !== 0) {
+        const w = k === last ? 3.5 : 1.2 + 2.6 * Math.abs(g[j]) / gm;
+        nodes += `<circle cx="${X[k]}" cy="${y}" r="${r + (k === last ? 6 : 5)}" fill="none" stroke="${C.grad}" stroke-width="${w.toFixed(2)}"/>`;
+      }
+    });
+  }
+
+  // input labels
+  Y[0].forEach((y, j) => {
+    const name = header.input_names[header.shown[0][j]] ?? "";
+    labels += `<text x="${X[0] - 30}" y="${y - 3}" text-anchor="end" font-size="14" fill="${C.label}">${esc(name)}</text>`;
+    if (acts) labels += `<text x="${X[0] - 30}" y="${y + 14}" text-anchor="end" font-size="13" fill="${C.label2}" class="num">${fmt(acts[0][j])}</text>`;
+  });
+  // output labels
+  Y[last].forEach((y, j) => {
+    const name = header.output_names[header.shown[last][j]] ?? "";
+    labels += `<text x="${X[last] + 36}" y="${y - 4}" font-size="14" fill="${C.label}">${esc(name)}</text>`;
+    let main = acts ? fmt(acts[last][j]) : "", sub = "", subCol = C.label2;
+    if (mode === "backward") { const gv = st.g_unit[last][j]; sub = "\u2202L/\u2202out " + (gv === 0 ? "0" : signed(gv)); if (gv !== 0) subCol = C.grad; }
+    if (mode === "update" && st.out_before) { main = fmt(st.out_before[j]) + " \u2192 " + fmt(st.out_after[j]); }
+    labels += `<text x="${X[last] + 36}" y="${y + 15}" font-size="15" font-weight="600" fill="${C.label}" class="num">${main}</text>`;
+    if (sub) labels += `<text x="${X[last] + 36}" y="${y + 33}" font-size="12" fill="${subCol}" class="num">${sub}</text>`;
+  });
+  X.forEach((x, k) => {
+    labels += `<text x="${x}" y="452" text-anchor="middle" font-size="13" fill="${C.label2}">${esc(header.layer_names[k] ?? "")}</text>`;
+  });
+
+  const dim = mode === "none" ? ' opacity="0.35"' : "";
+  const aria = { forward: "Forward pass", backward: "Backward pass for one sample", update: "Weight update", none: "Network" }[mode];
+  return `<svg role="img" aria-label="${aria}" viewBox="0 0 860 470"><g${dim}>${edges}${nodes}</g>${labels}</svg>`;
+}
+
+// ---------- page ----------
+const dot = (bg, extra = "") => `<span aria-hidden="true" style="width:10px;height:10px;border-radius:5px;background:${bg};${extra}"></span>`;
+const ring = (col) => `<span aria-hidden="true" style="width:8px;height:8px;border-radius:6px;border:2px solid ${col}"></span>`;
+const line = (col) => `<span aria-hidden="true" style="width:16px;height:3px;border-radius:2px;background:${col}"></span>`;
+const offDot = `<span aria-hidden="true" style="width:9px;height:9px;border-radius:6px;border:1px dashed rgba(235,235,245,0.5)"></span>`;
+const LEGEND = {
+  forward: [[dot(C.act), "Activation"], [line(C.act), "Signal along a weight"], [offDot, "Unit off"]],
+  backward: [[dot(C.act), "Activation"], [ring(C.grad), "Gradient"], [offDot, "Unit off"]],
+  update: [[line(C.up), "Weight went up"], [line(C.down), "Weight went down"]],
+  none: [],
+};
+
+function metaText(rec) {
+  const m = Object.entries(rec.meta || {}).map(([k, v]) => k.charAt(0).toUpperCase() + k.slice(1) + " " + v);
+  return m.length ? m.join(" \u00b7 ") : "Step " + rec.step.toLocaleString();
+}
+
+function render() {
+  const has = records.length > 0;
+  $("main").hidden = !has; $("empty").hidden = has;
+  $("title").textContent = header ? header.title : "nnviz";
+  const sel = $("rec");
+  if (sel.options.length !== records.length) {
+    sel.innerHTML = records.map((r, i) => `<option value="${i}">${esc(metaText(r))}</option>`).join("");
+  }
+  sel.value = String(ri);
+  if (!has) { $("stages").innerHTML = ""; return; }
+
+  const rec = records[ri];
+  si = Math.min(si, rec.stages.length - 1);
+  const st = rec.stages[si];
+  $("stages").innerHTML = rec.stages.map((s, i) =>
+    `<button type="button" data-i="${i}" aria-pressed="${i === si}">${esc(s.name)}</button>`).join("");
+
+  $("sname").textContent = st.name;
+  $("snote").textContent = st.note || "";
+  $("snote").hidden = !st.note;
+  $("legend").innerHTML = LEGEND[st.mode].map(([sw, t]) => `<span>${sw}${t}</span>`).join("");
+
+  // activations to show on stages that have none: the nearest earlier stage that has them
+  let fallback = null;
+  for (let i = si; i >= 0 && !fallback; i--) fallback = rec.stages[i].acts || null;
+  $("net").innerHTML = drawNet(st, fallback);
+
+  const cut = header.sizes.slice(1, -1).some((n, k) => header.shown[k + 1].length < n);
+  $("foot").textContent = cut ? `Showing ${header.shown[1].length} of ${header.sizes[1]} units in each hidden layer.` : "";
+
+  const groups = [...(st.groups || [])];
+  if (st.mode === "update" && st.out_before) {
+    groups.push({ title: "Output on this sample", rows: st.out_before.map((b, j) =>
+      [header.output_names[j], fmt(b) + " \u2192 " + fmt(st.out_after[j])]) });
+  }
+  $("panel").innerHTML = groups.map((g) =>
+    `<section class="group"><h3>${esc(g.title)}</h3><div class="list">${g.rows.map(([k, v]) =>
+      `<div class="row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}</div></section>`).join("");
+}
+
+function step(d) {
+  if (!records.length) return;
+  const n = records[ri].stages.length;
+  if (si + d >= n) { if (ri < records.length - 1) { ri++; si = 0; } else { stop(); return; } }
+  else if (si + d < 0) { if (ri > 0) { ri--; si = records[ri].stages.length - 1; } }
+  else si += d;
+  render();
+}
+function stop() { clearInterval(timer); timer = null; $("playIcon").setAttribute("d", "M7 4.5v15l12.5-7.5z"); $("play").setAttribute("aria-label", "Play"); }
+function play() {
+  if (timer) return stop();
+  timer = setInterval(() => step(1), 1600);
+  $("playIcon").setAttribute("d", "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"); $("play").setAttribute("aria-label", "Pause");
+}
+
+$("stages").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { si = +b.dataset.i; render(); } });
+$("prev").addEventListener("click", () => step(-1));
+$("next").addEventListener("click", () => step(1));
+$("play").addEventListener("click", play);
+$("rec").addEventListener("change", (e) => { ri = +e.target.value; render(); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowRight") step(1);
+  if (e.key === "ArrowLeft") step(-1);
+});
+
+async function load() {
+  try {
+    const res = await fetch("trace.jsonl", { cache: "no-store" });
+    const text = await res.text();
+    if (text === lastText) return;
+    lastText = text;
+    const lines = text.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const atEnd = ri >= records.length - 1;
+    header = lines.find((l) => l.type === "header") || header;
+    records = lines.filter((l) => l.type === "record");
+    if (atEnd) ri = Math.max(0, records.length - 1);
+    render();
+  } catch (err) {
+    $("emptyText").innerHTML = "Couldn't read the trace. Open the viewer with <code>python -m nnviz path/to/trace.jsonl</code>.";
+  }
+}
+load();
+setInterval(load, 3000);
+</script>
+</body>
+</html>
