@@ -22,6 +22,14 @@ Every component here is written from a blank file in PyTorch or NumPy and comes 
 | SARSA, Q-learning and Expected Sarsa (Cliff Walking) | `rl/tabular` | Hand-worked targets and a scripted episode for all three methods, every grid transition vs the rules, ε-greedy frequencies (ties included), Expected Sarsa as SARSA averaged over a′ and as Q-learning at ε = 0, training vs a replay of the same episodes | ✅ done |
 | DQN core: Q-network, TD target, semi-gradient loss, ε-greedy | `rl/dqn` | A hand-worked linear Q (target 3.7, one SGD step moves only b_R by 0.85), no gradient through the frozen target, terminal transitions, batch mean, ε-greedy frequencies | 🚧 core done, CartPole run next |
  
+## Tools
+
+Not drills (not written from a blank file), so not in the index above.
+
+| Tool | Folder | What it does |
+|---|---|---|
+| nnviz | `nnviz` | Records one training step every N steps (forward pass, one sample's backward pass, the weight update) and draws it in a step-through viewer. Hooked into DQN: `uv run python -m rl.dqn.run_online --trace` |
+
 ## Layout
  
 ```

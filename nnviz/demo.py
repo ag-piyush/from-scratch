@@ -26,7 +26,7 @@ def main(steps=3000, every=300, path="runs/nnviz_demo.jsonl"):
     for step in range(steps + 1):
         x = torch.randn(64, 4)
         y = target(x)
-        rec = tr.begin(step, step=step)        # None except every `every` steps
+        rec = tr.begin(step)                   # None except every `every` steps
 
         pred = model(x)
         loss = 0.5 * ((pred - y) ** 2).mean()

@@ -43,6 +43,22 @@ def test_header_and_schedule(setup):
     assert header["sizes"] == [4, 16, 16, 2] and records == []
 
 
+def test_begin_counts_steps_itself_when_not_given_one(setup):
+    _, tr, *_ = setup
+    got = [tr.begin() for _ in range(21)]
+    assert [r.step for r in got if r] == [0, 10, 20]
+
+
+def test_viewer_server_serves_the_page_and_the_trace(setup):
+    import urllib.request
+
+    from nnviz.server import serve
+    *_, path = setup
+    url = serve(path, port=8790, open_browser=False)
+    assert b"nnviz" in urllib.request.urlopen(url).read()
+    assert urllib.request.urlopen(url + "trace.jsonl").read() == path.read_bytes()
+
+
 def test_forward_matches_manual(setup):
     model, tr, x, _, path = setup
     rec = tr.begin(0)
@@ -123,4 +139,4 @@ def test_side_panel_values_are_formatted(setup):
     model, tr, *_, path = setup
     rec = tr.begin(0)
     rec.info("I", groups={"TD target": {"y": torch.tensor(41.9563), "done": False, "update": 47213}})
-    assert rec.stages[0]["groups"] == [{"title": "TD target", "rows": [["y", "41.96"], ["done", "No"], ["update", "47,213"]]}]
+    assert rec.stages[0]["groups"] == [{"title": "TD target", "rows": [["y", "41.956"], ["done", "No"], ["update", "47,213"]]}]

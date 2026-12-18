@@ -89,7 +89,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const fmt = (v) => {
   if (v === null || v === undefined || Number.isNaN(v)) return "";
   const a = Math.abs(v);
-  let s = a === 0 ? "0" : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.001 ? v.toFixed(3) : v.toExponential(1);
+  let s = a === 0 ? "0" : a >= 1000 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.001 ? v.toFixed(3) : v.toExponential(1);
   return s.replace("-", "\u2212");
 };
 const signed = (v) => (v > 0 ? "+" : "") + fmt(v);
@@ -176,11 +176,11 @@ function drawNet(st, fallbackActs) {
   });
   // output labels
   Y[last].forEach((y, j) => {
-    const name = header.output_names[header.shown[last][j]] ?? "";
+    const name = (st.output_names || header.output_names)[header.shown[last][j]] ?? "";
     labels += `<text x="${X[last] + 36}" y="${y - 4}" font-size="14" fill="${C.label}">${esc(name)}</text>`;
     let main = acts ? fmt(acts[last][j]) : "", sub = "", subCol = C.label2;
     if (mode === "backward") { const gv = st.g_unit[last][j]; sub = "\u2202L/\u2202out " + (gv === 0 ? "0" : signed(gv)); if (gv !== 0) subCol = C.grad; }
-    if (mode === "update" && st.out_before) { main = fmt(st.out_before[j]) + " \u2192 " + fmt(st.out_after[j]); }
+    if (mode === "update" && st.out_before) { main = fmt(st.out_after[j]); sub = "from " + fmt(st.out_before[j]); }
     labels += `<text x="${X[last] + 36}" y="${y + 15}" font-size="15" font-weight="600" fill="${C.label}" class="num">${main}</text>`;
     if (sub) labels += `<text x="${X[last] + 36}" y="${y + 33}" font-size="12" fill="${subCol}" class="num">${sub}</text>`;
   });
@@ -207,7 +207,7 @@ const LEGEND = {
 
 function metaText(rec) {
   const m = Object.entries(rec.meta || {}).map(([k, v]) => k.charAt(0).toUpperCase() + k.slice(1) + " " + v);
-  return m.length ? m.join(" \u00b7 ") : "Step " + rec.step.toLocaleString();
+  return ["Step " + rec.step.toLocaleString("en-US"), ...m].join(" \u00b7 ");
 }
 
 function render() {

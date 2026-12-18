@@ -7,6 +7,7 @@ Contract in test_train_online.py's docstring.
 
 import torch
 
+from rl.dqn import viz
 from rl.dqn.dqn import dqn_loss, epsilon_greedy
 
 
@@ -17,8 +18,10 @@ def linear_epsilon(step, start, end, decay_steps):
     return start + (end - start) * step / decay_steps
 
 
-def train_online(env, q_net, optimizer, n_episodes, gamma, epsilon_fn, rng, seed=None):
-    """Run n_episodes, one update per env step on a batch of 1. Returns each episode's return."""
+def train_online(env, q_net, optimizer, n_episodes, gamma, epsilon_fn, rng, seed=None, tracer=None):
+    """Run n_episodes, one update per env step on a batch of 1. Returns each episode's return.
+    tracer: optional nnviz Tracer (viz.make_tracer) that records one step in every few for the viewer;
+    it reads the network but never changes training."""
     returns = []
     global_step = 0
     for ep in range(n_episodes):
@@ -32,6 +35,10 @@ def train_online(env, q_net, optimizer, n_episodes, gamma, epsilon_fn, rng, seed
             done = terminated or truncated
             ep_return += reward
 
+            rec = tracer.begin(**{"return so far": ep_return}) if tracer else None
+            if rec:
+                traced = viz.before_update(rec, q_net, obs, action, reward, next_obs, terminated, gamma, epsilon)
+
             optimizer.zero_grad()
             loss = dqn_loss(q_net,
                             torch.tensor(obs).unsqueeze(0),
@@ -42,6 +49,8 @@ def train_online(env, q_net, optimizer, n_episodes, gamma, epsilon_fn, rng, seed
                             gamma)
             loss.backward()
             optimizer.step()
+            if rec:
+                viz.after_update(rec, q_net, traced)
 
             obs = next_obs
             global_step += 1

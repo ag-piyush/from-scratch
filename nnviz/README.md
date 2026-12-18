@@ -12,7 +12,7 @@ uv run pytest nnviz
 
 ```bash
 uv run python -m nnviz.demo                     # a small MLP regression, writes runs/nnviz_demo.jsonl
-uv run python -m nnviz runs/nnviz_demo.jsonl    # opens the viewer at http://127.0.0.1:8765
+uv run python -m nnviz runs/nnviz_demo.jsonl    # opens the viewer at http://127.0.0.1:8766 (next free port if busy)
 ```
 
 ## Using it in a training loop
@@ -24,7 +24,7 @@ tracer = Tracer(model, "runs/my_run.jsonl", every=500,
                 input_names=[...], output_names=[...], layer_names=[...])
 
 for step in range(n_steps):
-    rec = tracer.begin(step, episode=ep, update=step)    # a Record every 500 steps, otherwise None
+    rec = tracer.begin(episode=ep)                        # a Record every 500 calls, otherwise None
     if rec:
         rec.forward("Forward", x, row=i, note="...", groups={"Panel title": {"Row": value}})
         rec.info("Loss", note="...", groups={...})        # numbers only, no network work
@@ -35,7 +35,10 @@ for step in range(n_steps):
         rec.save()
 ```
 
+- `begin()` counts its calls as the step number; pass `begin(step)` to use your own counter. Keyword arguments show up in the toolbar after the step.
 - Stages appear in the toolbar in the order you add them. Name them however you like.
+- `rec.panel({...})` adds panel rows to the stage just recorded, for numbers you only have after it ran (`forward` returns the model's output). `forward(..., output_names=[...])` relabels the outputs for one stage, such as Q(s′, ·) for a next state.
+- To watch a run live from inside your script: `from nnviz.server import serve; serve("runs/my_run.jsonl")` starts the viewer in a background thread (DQN's `--trace` does this).
 - `groups` fills the panel on the right: `{"Group title": {"Row label": value}}`. Values can be numbers, tensors, bools or text.
 - `backward` takes a function that computes the loss for **one** sample and runs the model inside it. The tracer gets that sample's gradients with `torch.autograd.grad`, so your training step isn't affected.
 - `update` must come after `optimizer.step()`. With an input, it also shows the output on that input before and after the step.

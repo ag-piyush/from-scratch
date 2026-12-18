@@ -39,7 +39,7 @@ def _fmt(v):
     if isinstance(v, int):
         return f"{v:,}".replace("-", "\u2212")
     if isinstance(v, float):
-        return f"{v:.4g}".replace("-", "\u2212")
+        return f"{v:.5g}".replace("-", "\u2212")
     if isinstance(v, (list, tuple)):
         return ", ".join(_fmt(x) for x in v)
     return str(v)
@@ -74,6 +74,7 @@ class Tracer:
         self.shown = [list(range(n)) if i in (0, last) else list(range(min(n, units)))
                       for i, n in enumerate(self.sizes)]
         self.every = every
+        self._count = 0
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -102,9 +103,14 @@ class Tracer:
         if self._calls:
             self._calls[-1][i] = (inputs[0], output)
 
-    def begin(self, step, /, **meta):
-        """A Record for this step if it is one to keep, else None. Call it before anything changes
-        the weights in this step. meta (episode=..., update=...) is shown in the viewer's toolbar."""
+    def begin(self, step=None, /, **meta):
+        """A Record for this step if it is one to keep, else None. Call it once per step, before
+        anything changes the weights in that step. Without `step`, the tracer counts the calls itself
+        (handy when the training loop restarts its own counter). meta (episode=..., ...) is shown in
+        the viewer's toolbar after the step number."""
+        if step is None:
+            step = self._count
+        self._count = step + 1
         if step % self.every:
             return None
         return Record(self, step, meta)
@@ -154,8 +160,9 @@ class Record:
 
     # -- stages ----------------------------------------------------------------------------
 
-    def forward(self, name, x, row=0, note="", groups=None):
+    def forward(self, name, x, row=0, note="", groups=None, output_names=None):
         """Run the model on x (one input, or a batch with `row` picking the one to draw), no gradient.
+        output_names relabels the outputs for this stage only (say, Q(s', ...) for a next state).
         Returns the model's output so you can use it."""
         x, row = self._row(x, row)
         with torch.no_grad():
@@ -164,6 +171,7 @@ class Record:
             "name": name, "mode": "forward", "note": note, "groups": _groups(groups),
             "acts": self._acts(calls[-1], row),
             "w": self._edges([l.weight.detach() for l in self.t.linears]),
+            **({"output_names": list(output_names)} if output_names else {}),
         })
         return out
 
@@ -217,6 +225,11 @@ class Record:
             stage["out_before"] = [_num(v) for v in out_before]
             stage["out_after"] = [_num(v) for v in out[row]]
         self.stages.append(stage)
+
+    def panel(self, groups):
+        """Add side-panel groups to the stage just recorded, for numbers that only exist after it ran
+        (say, the greedy action from forward()'s output)."""
+        self.stages[-1]["groups"] += _groups(groups)
 
     def info(self, name, note="", groups=None):
         """A stage with no network work: only numbers for the side panel."""
