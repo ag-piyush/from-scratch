@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DQN live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e13);--ink:light-dark(#0b0b10,#eef0f6);--mut:light-dark(#5d6170,#9aa0b2);--line:light-dark(#d6d8e0,#2c2f3a);--card:light-dark(#f4f5f8,#171922)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:30px;margin:0 0 4px}
+#st{color:var(--mut);margin:0 0 12px}
+.lane{position:relative;background:var(--card);border-radius:14px;overflow:hidden}
+#cp{display:block;width:100%}
+#lab{position:absolute;left:14px;top:10px;font-weight:600;color:#e39b16}
+#lab small{display:block;font-weight:400;color:var(--mut)}
+#q{position:absolute;right:14px;top:10px;font-size:13px;color:var(--mut)}
+#lc{display:block;width:100%;height:260px;margin-top:16px}
+#done{margin-top:10px;font-weight:600}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>DQN live · online</h1>
+<p id="st">waiting for the training run…</p>
+<div class="lane"><canvas id="cp" aria-label="CartPole, played greedily by the current network"></canvas><div id="lab"></div><div id="q"></div></div>
+<canvas id="lc" aria-label="Learning curve per seed"></canvas>
+<p id="done"></p>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i);
+const cssc=v=>{const e=document.createElement('span');e.style.color=`var(${v})`;document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c};
+const cv=$('cp'),gl=cv.getContext('webgl',{antialias:true}),lc=$('lc'),cx=lc.getContext('2d');
+const LIM=0.2095,XL=2.4,XMIN=-2.7,XMAX=2.7,YMIN=-0.35,YMAX=1.45;
+const col=h=>[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];
+const C={pole:col('#e39b16'),bad:col('#e0582b'),cart:col('#6d5fd6'),wheel:col('#3a3d48'),track:col('#8a8f9e')};
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x}
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,'attribute vec2 aP;uniform vec4 uV;void main(){gl_Position=vec4(aP*uV.xy+uV.zw,0.,1.);}'));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,'precision mediump float;uniform vec4 uC;void main(){gl_FragColor=uC;}'));gl.linkProgram(pr);gl.useProgram(pr);
+const buf=gl.createBuffer(),aP=gl.getAttribLocation(pr,'aP'),uV=gl.getUniformLocation(pr,'uV'),uC=gl.getUniformLocation(pr,'uC');
+gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(aP);gl.vertexAttribPointer(aP,2,gl.FLOAT,false,0,0);
+function tris(v,c,a=1){gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.DYNAMIC_DRAW);gl.uniform4f(uC,c[0],c[1],c[2],a);gl.drawArrays(gl.TRIANGLES,0,v.length/2)}
+function box(x0,y0,w,h,a=0){const c=Math.cos(a),s=Math.sin(a),p=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]].map(([x,y])=>[x0+x*c-y*s,y0+x*s+y*c]);return[...p[0],...p[1],...p[2],...p[0],...p[2],...p[3]]}
+function disc(x,y,r){const v=[];for(let i=0;i<16;i++){const a=i/16*6.2832,b=(i+1)/16*6.2832;v.push(x,y,x+r*Math.cos(a),y+r*Math.sin(a),x+r*Math.cos(b),y+r*Math.sin(b))}return v}
+function seg(x1,y1,x2,y2,w){const dx=x2-x1,dy=y2-y1;return box((x1+x2)/2,(y1+y2)/2,Math.hypot(dx,dy),w,Math.atan2(dy,dx))}
+let W=0,H=0,dpr=1;
+function size(){dpr=Math.min(2,devicePixelRatio||1);const w=cv.clientWidth;cv.style.height=(w/3)+'px';W=Math.round(w*dpr);H=Math.round(w/3*dpr);cv.width=W;cv.height=H;
+  lc.width=Math.round(lc.clientWidth*dpr);lc.height=Math.round(260*dpr);curve();draw()}
+new ResizeObserver(size).observe(cv);
+const returns={},queue=[];let cfg=null,cur=null,k=0,hold=0,last=0;
+function draw(){if(!W)return;gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  const sx=2/(XMAX-XMIN),sy=2/(YMAX-YMIN);gl.uniform4f(uV,sx,sy,-1-XMIN*sx,-1-YMIN*sy);
+  tris(box(0,0,2*XL,0.015),C.track,.8);tris(box(-XL,0.1,0.025,0.22),C.bad,.8);tris(box(XL,0.1,0.025,0.22),C.bad,.8);
+  if(!cur){$('lab').innerHTML='';return}
+  const ob=cur.obs,n=ob.length,i=Math.min(n-1,Math.floor(k)),o=ob[i],x=o[0],th=o[2],py=0.27,L=1;
+  tris([...seg(x,py,x+Math.sin(LIM)*1.05,py+Math.cos(LIM)*1.05,0.008),...seg(x,py,x-Math.sin(LIM)*1.05,py+Math.cos(LIM)*1.05,0.008)],C.track,.45);
+  for(let j=Math.max(0,i-14);j<i;j++){const q=ob[j];tris(disc(q[0]+Math.sin(q[2])*L,py+Math.cos(q[2])*L,0.03),C.pole,0.06+0.25*(j-i+14)/14)}
+  const bad=Math.abs(th)>LIM||Math.abs(x)>XL;
+  tris(box(x,0.16,0.5,0.24),C.cart);tris([...disc(x-0.16,0.045,0.05),...disc(x+0.16,0.045,0.05)],C.wheel);
+  tris(seg(x,py,x+Math.sin(th)*L,py+Math.cos(th)*L,0.06),bad?C.bad:C.pole);tris(disc(x,py,0.04),C.wheel);
+  const a=cur.actions[Math.min(i,cur.actions.length-1)];if(i<n-1&&a!=null){const d=a?1:-1,bx=x+d*0.3;tris([bx,0.1,bx,0.22,bx+d*0.12,0.16],C.cart,.9)}
+  const steps=n-1,end=i>=n-1,o2=ob[n-1],why=Math.abs(o2[2])>LIM?'pole fell':Math.abs(o2[0])>XL?'cart left the track':'held to 500';
+  $('lab').innerHTML=`Seed ${cur.seed} · after ${cur.ep} episodes<small>${end?`return ${steps} · ${why}`:`step ${i} of ${steps}`}</small>`;
+  $('q').textContent=queue.length?`${queue.length} more replay${queue.length>1?'s':''} waiting`:''}
+function next(){while(queue.length>2)queue.shift();cur=queue.shift()||cur;k=0;hold=0}
+function tick(now){const dt=Math.min(0.1,(now-(last||now))/1000);last=now;
+  if(cur){const n=cur.obs.length;if(k<n-1)k+=dt*50*(queue.length>1?2:1);else{hold+=dt;if(hold>1.2&&queue.length)next()}}
+  else if(queue.length)next();draw();requestAnimationFrame(tick)}
+requestAnimationFrame(tick);
+function ma(a,w){return a.map((_,i)=>{const s=a.slice(Math.max(0,i-w+1),i+1);return s.reduce((x,y)=>x+y,0)/s.length})}
+function curve(){if(!lc.width)return;const w=lc.width,h=lc.height,ink=cssc('--ink'),mut=cssc('--mut'),ln=cssc('--line');cx.clearRect(0,0,w,h);
+  const n=cfg?cfg.episodes:300,L=40*dpr,B=22*dpr,T=12*dpr,R=8*dpr,X=i=>L+i/Math.max(1,n-1)*(w-L-R),Y=v=>h-B-Math.min(500,v)/500*(h-B-T);
+  cx.font=(11*dpr)+'px system-ui,sans-serif';cx.fillStyle=mut;cx.strokeStyle=ln;cx.lineWidth=1;
+  [0,100,200,300,400,500].forEach(v=>{cx.beginPath();cx.moveTo(L,Y(v));cx.lineTo(w-R,Y(v));cx.stroke();cx.fillText(v,4*dpr,Y(v)+4*dpr)});
+  cx.fillText('episode',w-R-50*dpr,h-5*dpr);
+  Object.keys(returns).forEach(s=>{const a=returns[s],now=cur&&String(cur.seed)===s;cx.strokeStyle=now?'#e0582b':'rgba(109,95,214,.45)';cx.lineWidth=(now?2.2:1.3)*dpr;cx.beginPath();ma(a,10).forEach((v,i)=>i?cx.lineTo(X(i),Y(v)):cx.moveTo(X(i),Y(v)));cx.stroke()});
+  cx.fillStyle=ink}
+const es=new EventSource('/events');
+es.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.type==='config'){cfg=m;curve()}
+  else if(m.type==='episode'){(returns[m.seed]||(returns[m.seed]=[])).push(m.ret);$('st').textContent=`training · seed ${m.seed} of ${cfg?cfg.seeds:'?'} · episode ${m.ep} of ${cfg?cfg.episodes:'?'} · last return ${m.ret}`;curve()}
+  else if(m.type==='replay'){queue.push(m)}
+  else if(m.type==='done'){$('st').textContent='training finished';$('done').textContent=m.text;es.close()}};
+es.onerror=()=>{if(!$('done').textContent)$('st').textContent='lost the connection to the training run (finished or stopped?)'};
+}
+</script>
+</body>
+</html>
