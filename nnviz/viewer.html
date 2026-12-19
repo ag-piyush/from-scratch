@@ -232,9 +232,10 @@ function render() {
   $("snote").hidden = !st.note;
   $("legend").innerHTML = LEGEND[st.mode].map(([sw, t]) => `<span>${sw}${t}</span>`).join("");
 
-  // activations to show on stages that have none: the nearest earlier stage that has them
+  // an update stage without its own input borrows the nearest earlier stage's activations;
+  // an info stage draws the bare network, since earlier numbers may belong to another input
   let fallback = null;
-  for (let i = si; i >= 0 && !fallback; i--) fallback = rec.stages[i].acts || null;
+  if (st.mode === "update") for (let i = si; i >= 0 && !fallback; i--) fallback = rec.stages[i].acts || null;
   $("net").innerHTML = drawNet(st, fallback);
 
   const cut = header.sizes.slice(1, -1).some((n, k) => header.shown[k + 1].length < n);

@@ -15,9 +15,10 @@ uv run pytest rl/dqn                                  # all DQN tests
 uv run python -m rl.dqn.run_online                    # naive online DQN, 5 seeds x 300 episodes
 uv run python -m rl.dqn.run_online --live             # same, watched live in your browser (WebGL)
 uv run python -m rl.dqn.run_online --seeds 1 --trace  # step through training steps in nnviz (seed 0, every 500 env steps)
+uv run python -m rl.dqn.run_replay --seeds 1 --trace  # same for M2, plus a Sample stage for the replayed transition
 ```
 
-`--trace` writes `runs/dqn_online_seed0.jsonl` and opens the nnviz viewer at http://127.0.0.1:8766/, which fills in as training runs: six stages per recorded step (Act, Env step, Target, Loss, Backprop, Update). What each stage shows is set in `viz.py`; tracing doesn't change training (`test_viz.py` checks the returns and weights are identical with and without it). Reopen a finished trace with `uv run python -m nnviz runs/dqn_online_seed0.jsonl`.
+`--trace` writes `runs/dqn_online_seed0.jsonl` and opens the nnviz viewer at http://127.0.0.1:8766/, which fills in as training runs: six stages per recorded step (Act, Env step, Target, Loss, Backprop, Update). What each stage shows is set in `viz.py`; tracing doesn't change training (`test_viz.py` checks the returns and weights are identical with and without it). Reopen a finished trace with `uv run python -m nnviz runs/dqn_online_seed0.jsonl` (M2: `runs/dqn_replay_seed0.jsonl`). In M2 the update trains on a random minibatch, so the screen follows one replayed transition (row 1 of 64, with how long ago it was stored); Backprop shows that transition's gradient, while the optimizer gets the batch mean.
 
 `--live` serves a local page (`live.html`, via `live.py`, standard library only) at http://127.0.0.1:8765/ and replays a greedy episode every 25 episodes. If the port is busy it moves to the next free one. Every run also writes `results/online_run.json`, which you can replay later on the visual notes page ("Watch your agent").
 

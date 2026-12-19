@@ -4,10 +4,16 @@ run_online.py, so the two curves compare directly.
     uv run python -m rl.dqn.run_replay                      # 5 seeds x 300 episodes
     uv run python -m rl.dqn.run_replay --live               # same, and watch it in your browser
     uv run python -m rl.dqn.run_replay --seeds 2 --episodes 100 --live   # quick look
+    uv run python -m rl.dqn.run_replay --seeds 1 --trace    # step through training steps (nnviz)
 
 Prints per-seed 25-episode blocks and last-50 averages (with the online baseline beside them if
 results/online_run.json exists) and writes rl/dqn/results/replay_run.json, which the live page and
 the DQN notes page ("Watch your agent") both read.
+
+--trace records seed 0's network every --trace-every env steps (from learning_starts on) into
+runs/dqn_replay_seed0.jsonl and opens the nnviz viewer on it, as run_online.py --trace does, with a
+Sample stage for the replayed transition the update trains on (see viz.py). Reopen it later with:
+uv run python -m nnviz runs/dqn_replay_seed0.jsonl
 """
 
 import argparse
@@ -23,13 +29,14 @@ from rl.dqn.q_net import QNet
 from rl.dqn.replay import ReplayBuffer, train_replay
 from rl.dqn.run_online import EPS_DECAY_STEPS, EPS_END, EPS_START, GAMMA, LR, greedy_episode
 from rl.dqn.train import linear_epsilon
+from rl.dqn.viz import make_tracer
 
 BUFFER_SIZE = 50_000
 BATCH_SIZE = 64
 LEARNING_STARTS = 1_000
 
 
-def run(seed, n_episodes, every, live=None):
+def run(seed, n_episodes, every, live=None, trace=None, trace_every=500):
     """Same chunking as run_online.run (it changes nothing about training); the buffer lives
     across chunks."""
     torch.manual_seed(seed)
@@ -39,6 +46,7 @@ def run(seed, n_episodes, every, live=None):
     rng = np.random.default_rng(seed)
     buf = ReplayBuffer(BUFFER_SIZE, 4, np.random.default_rng(1_000 + seed))
     eval_seed = 10_000 + seed
+    tracer = make_tracer(net, trace, trace_every, title="DQN with replay · CartPole-v1") if trace else None
 
     before = greedy_episode(net, eval_seed)
     if live:
@@ -50,7 +58,7 @@ def run(seed, n_episodes, every, live=None):
         chunk = train_replay(
             env, net, opt, buf, k, GAMMA,
             lambda t, off=steps: linear_epsilon(t + off, EPS_START, EPS_END, EPS_DECAY_STEPS),
-            rng, BATCH_SIZE, LEARNING_STARTS, seed=seed if not returns else None,
+            rng, BATCH_SIZE, LEARNING_STARTS, seed=seed if not returns else None, tracer=tracer,
         )
         for r in chunk:
             returns.append(r)
@@ -60,6 +68,8 @@ def run(seed, n_episodes, every, live=None):
         if live:
             live.send({"type": "replay", "seed": seed, "ep": len(returns), **greedy_episode(net, eval_seed)})
     env.close()
+    if tracer:
+        tracer.close()
     after = greedy_episode(net, eval_seed)
     return returns, before, after
 
@@ -71,7 +81,16 @@ def main():
     ap.add_argument("--live", action="store_true", help="watch training in your browser (WebGL)")
     ap.add_argument("--every", type=int, default=25, help="episodes between live replays")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--trace", action="store_true", help="record seed 0's training steps and open the nnviz viewer")
+    ap.add_argument("--trace-every", type=int, default=500, help="env steps between recorded steps")
     args = ap.parse_args()
+
+    trace = None
+    if args.trace:
+        from nnviz.server import serve
+        trace = pathlib.Path("runs") / "dqn_replay_seed0.jsonl"
+        trace.unlink(missing_ok=True)
+        print(f"nnviz viewer: {serve(trace, port=args.port + 1)}  (records seed 0 every {args.trace_every} steps)")
 
     results = pathlib.Path(__file__).parent / "results"
     baseline = None
@@ -89,7 +108,8 @@ def main():
     all_returns, episodes = {}, {}
     for seed in range(args.seeds):
         t0 = time.time()
-        r, before, after = run(seed, args.episodes, args.every, live)
+        r, before, after = run(seed, args.episodes, args.every, live,
+                               trace=trace if seed == 0 else None, trace_every=args.trace_every)
         all_returns[seed] = r
         episodes[str(seed)] = {"before": before, "after": after}
         blocks = [np.mean(r[i:i + 25]) for i in range(0, len(r), 25)]
@@ -119,7 +139,10 @@ def main():
 
     if live:
         live.send({"type": "done", "text": f"Last-50 average per seed: {', '.join(f'{x:.0f}' for x in last50)}. Saved {out.name}."})
-        input("training done. The live page keeps playing; press Enter here to close it... ")
+    if trace:
+        print(f"trace saved: {trace}  (reopen later: uv run python -m nnviz {trace})")
+    if live or trace:
+        input("training done. The pages stay up until you press Enter here... ")
 
 
 if __name__ == "__main__":

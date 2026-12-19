@@ -28,7 +28,7 @@ Not drills (not written from a blank file), so not in the index above.
 
 | Tool | Folder | What it does |
 |---|---|---|
-| nnviz | `nnviz` | Records one training step every N steps (forward pass, one sample's backward pass, the weight update) and draws it in a step-through viewer. Hooked into DQN: `uv run python -m rl.dqn.run_online --trace` |
+| nnviz | `nnviz` | Records one training step every N steps (forward pass, one sample's backward pass, the weight update) and draws it in a step-through viewer. Hooked into DQN: `uv run python -m rl.dqn.run_online --trace` (M1), `uv run python -m rl.dqn.run_replay --trace` (M2) |
 
 ## Layout
  

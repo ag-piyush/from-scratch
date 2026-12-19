@@ -8,6 +8,7 @@ store instead of on the transition just seen. Contract in test_replay.py's docst
 import numpy as np
 import torch
 
+from rl.dqn import viz
 from rl.dqn.dqn import dqn_loss, epsilon_greedy
 
 
@@ -53,8 +54,10 @@ class ReplayBuffer:
 
 
 def train_replay(env, q_net, optimizer, buffer, n_episodes, gamma, epsilon_fn, rng,
-                 batch_size, learning_starts, seed=None):
-    """train_online's loop, but each step adds to the buffer and trains on a sampled minibatch."""
+                 batch_size, learning_starts, seed=None, tracer=None):
+    """train_online's loop, but each step adds to the buffer and trains on a sampled minibatch.
+    tracer: optional nnviz Tracer (viz.make_tracer) that records one env step in every few; it reads
+    the network and the buffer but never changes training."""
     returns = []
     global_step = 0
     for ep in range(n_episodes):
@@ -69,13 +72,19 @@ def train_replay(env, q_net, optimizer, buffer, n_episodes, gamma, epsilon_fn, r
             ep_return += reward
 
             buffer.add(obs, action, reward, next_obs, terminated)
+            rec = tracer.begin(**{"return so far": ep_return}) if tracer else None
 
             if len(buffer) >= learning_starts:
                 batch = buffer.sample(batch_size)
+                if rec:
+                    traced = viz.before_update_replay(rec, q_net, obs, action, reward, next_obs, terminated,
+                                                      gamma, epsilon, batch, buffer)
                 optimizer.zero_grad()
                 loss = dqn_loss(q_net, *batch, gamma)
                 loss.backward()
                 optimizer.step()
+                if rec:
+                    viz.after_update(rec, q_net, traced)
 
             obs = next_obs
             global_step += 1
