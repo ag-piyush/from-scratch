@@ -2,7 +2,7 @@
 
 Every `every` steps, a Record collects the stages you name, in order:
 
-    forward   run the model on an input and keep every activation
+    forward   run the model (or a copy of it, like a target network) on an input and keep every activation
     backward  one sample's backward pass: the gradient at every unit and on every weight
     update    after optimizer.step(): how much every weight moved, and the output before vs after
     info      no network work, just numbers for the side panel (a TD target, a loss)
@@ -158,19 +158,42 @@ class Record:
         x = torch.as_tensor(x, dtype=torch.float32)
         return (x.unsqueeze(0), 0) if x.dim() == 1 else (x, row)
 
+    def _run_other(self, model, x):
+        """Run another network with the watched one's layer sizes, no gradient. Returns its output,
+        one (input, output) per nn.Linear, and those nn.Linear layers."""
+        linears = [m for m in model.modules() if isinstance(m, nn.Linear)]
+        sizes = [linears[0].in_features] + [l.out_features for l in linears] if linears else []
+        if sizes != self.t.sizes:
+            raise ValueError(f"model= needs the watched network's layer sizes {self.t.sizes}, got {sizes}")
+        call = [None] * len(linears)
+        hooks = [l.register_forward_hook(lambda m, i, o, k=k: call.__setitem__(k, (i[0], o)))
+                 for k, l in enumerate(linears)]
+        try:
+            with torch.no_grad():
+                out = model(x)
+        finally:
+            for h in hooks:
+                h.remove()
+        return out, call, linears
+
     # -- stages ----------------------------------------------------------------------------
 
-    def forward(self, name, x, row=0, note="", groups=None, output_names=None):
+    def forward(self, name, x, row=0, note="", groups=None, output_names=None, model=None):
         """Run the model on x (one input, or a batch with `row` picking the one to draw), no gradient.
         output_names relabels the outputs for this stage only (say, Q(s', ...) for a next state).
-        Returns the model's output so you can use it."""
+        model runs a different network with the same layer sizes instead (a target network, an EMA
+        copy), and the stage draws its activations and weights. Returns the output so you can use it."""
         x, row = self._row(x, row)
-        with torch.no_grad():
-            out, calls = self._capture("all", lambda: self.t.model(x))
+        if model is None or model is self.t.model:
+            with torch.no_grad():
+                out, calls = self._capture("all", lambda: self.t.model(x))
+            call, linears = calls[-1], self.t.linears
+        else:
+            out, call, linears = self._run_other(model, x)
         self.stages.append({
             "name": name, "mode": "forward", "note": note, "groups": _groups(groups),
-            "acts": self._acts(calls[-1], row),
-            "w": self._edges([l.weight.detach() for l in self.t.linears]),
+            "acts": self._acts(call, row),
+            "w": self._edges([l.weight.detach() for l in linears]),
             **({"output_names": list(output_names)} if output_names else {}),
         })
         return out

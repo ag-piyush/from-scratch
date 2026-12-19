@@ -38,6 +38,7 @@ for step in range(n_steps):
 - `begin()` counts its calls as the step number; pass `begin(step)` to use your own counter. Keyword arguments show up in the toolbar after the step.
 - Stages appear in the toolbar in the order you add them. Name them however you like.
 - `rec.panel({...})` adds panel rows to the stage just recorded, for numbers you only have after it ran (`forward` returns the model's output). `forward(..., output_names=[...])` relabels the outputs for one stage, such as Q(s′, ·) for a next state.
+- `forward(..., model=other)` runs a different network with the same layer sizes in place of the watched one, such as a target network or an EMA copy, and draws its activations and weights. DQN's target network uses it for the Target stage.
 - To watch a run live from inside your script: `from nnviz.server import serve; serve("runs/my_run.jsonl")` starts the viewer in a background thread (DQN's `--trace` does this).
 - `groups` fills the panel on the right: `{"Group title": {"Row label": value}}`. Values can be numbers, tensors, bools or text.
 - `backward` takes a function that computes the loss for **one** sample and runs the model inside it. The tracer gets that sample's gradients with `torch.autograd.grad`, so your training step isn't affected.

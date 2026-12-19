@@ -73,6 +73,31 @@ def test_forward_matches_manual(setup):
     assert close(st["w"][1], l2.weight)
 
 
+def test_forward_can_draw_another_network_of_the_same_shape(setup):
+    """A target network: same layer sizes, different weights. The stage draws that network."""
+    model, tr, x, _, path = setup
+    other = mlp(seed=1)
+    rec = tr.begin(0)
+    out = rec.forward("Other", x, row=5, model=other)
+    rec.forward("Watched", x, row=5)
+    rec.save()
+    st_other, st_watched = read(path)[1][0]["stages"]
+    l1, l2, l3 = other[0], other[2], other[4]
+    h1 = torch.relu(l1(x[5]))
+    h2 = torch.relu(l2(h1))
+    assert close(st_other["acts"][1], h1) and close(st_other["acts"][2], h2) and close(st_other["acts"][3], l3(h2))
+    assert close(st_other["w"][1], l2.weight) and torch.allclose(out, other(x))
+    assert close(st_watched["w"][1], model[2].weight)                # the watched one is still drawn as itself
+    assert all(not l._forward_hooks for l in (l1, l2, l3))            # no hooks left behind on the other network
+
+
+def test_forward_with_another_network_needs_the_same_sizes(setup):
+    _, tr, x, *_ = setup
+    rec = tr.begin(0)
+    with pytest.raises(ValueError, match="layer sizes"):
+        rec.forward("Other", x, model=nn.Sequential(nn.Linear(4, 8), nn.ReLU(), nn.Linear(8, 2)))
+
+
 def test_backward_matches_a_plain_backward_and_leaves_grad_alone(setup):
     model, tr, x, y, path = setup
     i = 3

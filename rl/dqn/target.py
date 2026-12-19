@@ -8,6 +8,7 @@ import copy
 
 import torch
 
+from rl.dqn import viz
 from rl.dqn.dqn import dqn_loss, epsilon_greedy
 
 
@@ -29,8 +30,10 @@ class TargetNetwork:
 
 
 def train_target(env, q_net, target, optimizer, buffer, n_episodes, gamma, epsilon_fn, rng,
-                 batch_size, learning_starts, seed=None):
-    """train_replay's loop, with the target taken from target.net and target.step after each update."""
+                 batch_size, learning_starts, seed=None, tracer=None):
+    """train_replay's loop, with the target taken from target.net and target.step after each update.
+    tracer: optional nnviz Tracer (viz.make_tracer), as in train_replay; it reads both networks and
+    the buffer but never changes training."""
     returns = []
     global_step = 0
     for ep in range(n_episodes):
@@ -45,16 +48,20 @@ def train_target(env, q_net, target, optimizer, buffer, n_episodes, gamma, epsil
             ep_return += reward
     
             buffer.add(obs, action, reward, next_obs, terminated)
-            
-    
+            rec = tracer.begin(**{"return so far": ep_return}) if tracer else None
+
             if len(buffer) >= learning_starts:
                 batch = buffer.sample(batch_size)
-                
+                if rec:
+                    traced = viz.before_update_replay(rec, q_net, obs, action, reward, next_obs, terminated,
+                                                      gamma, epsilon, batch, buffer, target=target)
                 optimizer.zero_grad()
                 loss = dqn_loss(q_net, *batch, gamma, target_net=target.net) # ← labels from the copy
                 loss.backward()
                 optimizer.step()
                 target.step(q_net)  # ← count the update, maybe refresh
+                if rec:
+                    viz.after_update(rec, q_net, traced)
     
             obs = next_obs
             global_step += 1

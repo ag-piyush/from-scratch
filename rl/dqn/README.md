@@ -13,9 +13,10 @@ uv run python -m rl.dqn.run_replay                    # with a replay buffer
 uv run python -m rl.dqn.run_target                    # with a replay buffer and a target network (refresh every 500 updates)
 uv run python -m rl.dqn.run_target --target-every 100 # refresh the target every 100 updates
 uv run python -m rl.dqn.run_replay --seeds 1 --trace  # same with the replay buffer, plus a Sample stage for the replayed transition
+uv run python -m rl.dqn.run_target --seeds 1 --trace  # same with the target network: Target runs through the frozen copy (every 499 steps)
 ```
 
-`--trace` writes `runs/dqn_online_seed0.jsonl` and opens the nnviz viewer at http://127.0.0.1:8766/, which fills in as training runs: six stages per recorded step (Act, Env step, Target, Loss, Backprop, Update). What each stage shows is set in `viz.py`; tracing doesn't change training (`test_viz.py` checks the returns and weights are identical with and without it). Reopen a finished trace with `uv run python -m nnviz runs/dqn_online_seed0.jsonl` (with replay: `runs/dqn_replay_seed0.jsonl`). With replay, the update trains on a random minibatch, so the screen follows one replayed transition (row 1 of 64, with how long ago it was stored); Backprop shows that transition's gradient, while the optimizer gets the batch mean. A traced run saves its results JSON to `runs/` rather than `results/`, so a quick look never overwrites a full run.
+`--trace` writes `runs/dqn_online_seed0.jsonl` and opens the nnviz viewer at http://127.0.0.1:8766/, which fills in as training runs: six stages per recorded step (Act, Env step, Target, Loss, Backprop, Update). What each stage shows is set in `viz.py`; tracing doesn't change training (`test_viz.py` checks the returns and weights are identical with and without it). Reopen a finished trace with `uv run python -m nnviz runs/dqn_online_seed0.jsonl` (with replay: `runs/dqn_replay_seed0.jsonl`; with the target network: `runs/dqn_target_seed0.jsonl`). With replay, the update trains on a random minibatch, so the screen follows one replayed transition (row 1 of 64, with how long ago it was stored); Backprop shows that transition's gradient, while the optimizer gets the batch mean. With the target network, Target draws the frozen copy instead of the online network, and its panel shows how many updates have passed since the last refresh and how far the online weights have moved from the copy (‖θ − θ⁻‖ / ‖θ‖); Update shows the label y staying where it was across the step, except on the update that refreshes the copy. A traced run saves its results JSON to `runs/` rather than `results/`, so a quick look never overwrites a full run.
 
 ![Online DQN, Backprop stage at env step 20,000](img/online-backprop.png)
 
@@ -28,6 +29,10 @@ uv run python -m rl.dqn.run_replay --seeds 1 --trace  # same with the replay buf
 ![DQN with replay, Sample stage](img/replay-sample.png)
 
 *With replay, Sample: the update trains on one row of a random batch of 64, here a transition stored 11,017 steps earlier.*
+
+![DQN with a target network, Target stage](img/target-network.png)
+
+*With a target network (C = 100), Target: the frozen copy scores s′, 61 updates after its last refresh. Its best value is 36.27 where the online network would give 36.16, and the label y is built from the copy's.*
 
 `--live` serves a local page (`live.html`, via `live.py`, standard library only) at http://127.0.0.1:8765/ and replays a greedy episode every 25 episodes. If the port is busy it moves to the next free one. Every run also writes its results (`results/online_run.json`, `replay_run.json`, `target_run.json`), which you can replay later on the visual notes page ("Watch the trained agent"). The saved target-network runs are renamed by setting: `target_every500_300ep.json`, `target_every100_300ep.json`, `target_every500_600ep.json`.
 
