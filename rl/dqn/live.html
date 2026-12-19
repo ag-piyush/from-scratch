@@ -80,7 +80,7 @@ function curve(){if(!lc.width)return;const w=lc.width,h=lc.height,ink=cssc('--in
   cx.fillStyle=ink}
 const es=new EventSource('/events');
 es.onmessage=e=>{const m=JSON.parse(e.data);
-  if(m.type==='config'){cfg=m;curve()}
+  if(m.type==='config'){cfg=m;const k=m.kind||'online';document.querySelector('h1').textContent='DQN live · '+k;document.title='DQN live · '+k;curve()}
   else if(m.type==='episode'){(returns[m.seed]||(returns[m.seed]=[])).push(m.ret);$('st').textContent=`training · seed ${m.seed} of ${cfg?cfg.seeds:'?'} · episode ${m.ep} of ${cfg?cfg.episodes:'?'} · last return ${m.ret}`;curve()}
   else if(m.type==='replay'){queue.push(m)}
   else if(m.type==='done'){$('st').textContent='training finished';$('done').textContent=m.text;es.close()}};
