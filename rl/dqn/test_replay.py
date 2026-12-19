@@ -1,4 +1,4 @@
-"""Tests for the replay buffer and DQN training with it (study topic #11, M2), written before the
+"""Tests for the replay buffer and DQN training with it, written before the
 implementation.
 
 Fill in the stub rl/dqn/replay.py until these pass:

@@ -1,8 +1,8 @@
-"""What nnviz shows for one DQN training step. train_online (M1) and train_replay (M2) call these
+"""What nnviz shows for one DQN training step. train_online and train_replay call these
 when given a tracer; the run scripts' --trace sets that up and opens the viewer.
 
-    uv run python -m rl.dqn.run_online --seeds 1 --trace     # M1: Act, Env step, Target, Loss, Backprop, Update
-    uv run python -m rl.dqn.run_replay --seeds 1 --trace     # M2: the same, plus Sample (the replayed transition)
+    uv run python -m rl.dqn.run_online --seeds 1 --trace     # online: Act, Env step, Target, Loss, Backprop, Update
+    uv run python -m rl.dqn.run_replay --seeds 1 --trace     # replay: the same, plus Sample (the replayed transition)
     uv run python -m nnviz runs/dqn_replay_seed0.jsonl       # reopen a finished trace later
 
 The panel text is here: change what each stage shows in the `groups` below.
@@ -60,11 +60,11 @@ def _learn(rec, q_net, s, a, r, s2, term, gamma, backprop_note, batch_loss=None)
     return dict(s=s, s2=s2, a=a, r=r, term=term, y=y, q_sa=q_sa, gamma=gamma, name=name)
 
 
-# ----------------------------------------------------------------------------------------- M1
+# ---------------------------------------------------------------------------- online, batch of one
 
 
 def before_update(rec, q_net, obs, action, reward, next_obs, terminated, gamma, epsilon):
-    """M1 (online, batch of one): Act, Env step, Target, Loss, Backprop, before optimizer.step()."""
+    """Online, batch of one: Act, Env step, Target, Loss, Backprop, before optimizer.step()."""
     _act(rec, q_net, obs, action, epsilon)
     s = torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0)
     s2 = torch.as_tensor(next_obs, dtype=torch.float32).unsqueeze(0)
@@ -75,7 +75,7 @@ def before_update(rec, q_net, obs, action, reward, next_obs, terminated, gamma, 
                   "A batch of one, so this is exactly the gradient the optimizer gets.")
 
 
-# ----------------------------------------------------------------------------------------- M2
+# -------------------------------------------------------------------------------- replay buffer
 
 
 def _age(buffer, s, a, s2):
@@ -92,7 +92,7 @@ def _age(buffer, s, a, s2):
 
 def before_update_replay(rec, q_net, obs, action, reward, next_obs, terminated, gamma, epsilon,
                          batch, buffer, row=0):
-    """M2 (replay): Act and Env step for the transition just seen, then Sample, Target, Loss and
+    """Replay: Act and Env step for the transition just seen, then Sample, Target, Loss and
     Backprop for one row of the minibatch the update actually trains on. Rows are drawn at random,
     so following row 0 is following a random replayed transition."""
     _act(rec, q_net, obs, action, epsilon)

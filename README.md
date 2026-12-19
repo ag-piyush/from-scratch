@@ -24,11 +24,11 @@ Every component here is written from a blank file in PyTorch or NumPy and comes 
  
 ## Tools
 
-Not drills (not written from a blank file), so not in the index above.
+Not written from a blank file, so not in the index above.
 
 | Tool | Folder | What it does |
 |---|---|---|
-| nnviz | `nnviz` | Records one training step every N steps (forward pass, one sample's backward pass, the weight update) and draws it in a step-through viewer. Hooked into DQN: `uv run python -m rl.dqn.run_online --trace` (M1), `uv run python -m rl.dqn.run_replay --trace` (M2) |
+| nnviz | `nnviz` | Records one training step every N steps (forward pass, one sample's backward pass, the weight update) and draws it in a step-through viewer. Hooked into DQN: `uv run python -m rl.dqn.run_online --trace` (online), `uv run python -m rl.dqn.run_replay --trace` (with a replay buffer) |
 
 ## Layout
  
@@ -40,7 +40,7 @@ post_training/   GRPO objective, LoRA
 gpu_kernels/     Triton kernels
 ```
  
-Each component lives in `<topic>/<component>/` with its implementation, a `test_*.py`, and a README (template in [`.github/DRILL_README_TEMPLATE.md`](.github/DRILL_README_TEMPLATE.md)).
+Each component lives in `<topic>/<component>/` with its implementation, a `test_*.py`, and a README (template in [`.github/README_TEMPLATE.md`](.github/README_TEMPLATE.md)).
  
 ## Running
  

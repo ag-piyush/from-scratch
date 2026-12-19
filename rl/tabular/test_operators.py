@@ -1,4 +1,4 @@
-"""Tests for the Bellman operators (study topic #8, M2), written before the implementation.
+"""Tests for the Bellman operators, written before the implementation.
 
 Implement this file from a blank file until these pass:
 
@@ -8,7 +8,7 @@ Implement this file from a blank file until these pass:
 
 Done when: all three operators match your hand numbers on the tiny MDP, leave v_pi and v*
 unchanged (Figure 3.2 and Figure 3.5), and the contraction check never exceeds gamma.
-Next in this folder: greedy_policy, policy_eval_iterative, policy_iteration (M3).
+Next in this folder: greedy_policy, policy_eval_iterative, policy_iteration.
 
 Write these down BEFORE you write any code
 ------------------------------------------
@@ -24,7 +24,7 @@ Write these down BEFORE you write any code
        ||T v - T w||_inf / ||v - w||_inf
    for T = T_pi (equiprobable random policy) and T = T_star, at gamma = 0.5, 0.9 and 0.99.
    Before running it, write down:
-     (a) the largest value the ratio can possibly take, and which step of your M1 proof says so;
+     (a) the largest value the ratio can possibly take, and which step of your contraction proof says so;
      (b) for gamma = 0.9, your guess of the worst ratio random pairs actually hit, for T_pi and
          for T_star separately. Close to the bound or well below it? Which operator gets
          closer, and why might they differ?

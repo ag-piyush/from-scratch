@@ -1,4 +1,4 @@
-"""Tests for naive online DQN training (study topic #11, end of M1), written before the
+"""Tests for naive online DQN training, written before the
 implementation.
 
 Fill in the stub rl/dqn/train.py until these pass:
@@ -10,8 +10,8 @@ Fill in the stub rl/dqn/train.py until these pass:
 Then do the run (see README) and compare it with the prediction you wrote down.
 
 "Online" means: one env step -> one transition -> one gradient step on a batch of ONE -> throw the
-transition away. One network, which also computes its own target. No replay buffer (M2), no
-target network (M3).
+transition away. One network, which also computes its own target. No replay buffer, no
+target network.
 
 The contract
 ------------

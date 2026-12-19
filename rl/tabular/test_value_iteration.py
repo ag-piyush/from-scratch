@@ -1,4 +1,4 @@
-"""Tests for value iteration (study topic #8, M4), written before the implementation.
+"""Tests for value iteration, written before the implementation.
 
 Add value_iteration to rl/tabular/dp.py (below policy_iteration) until these pass:
 
@@ -14,10 +14,10 @@ v0 = 0. A sweep updates every state once. value_iteration stops after the first 
 largest change is below tol and reports how many sweeps it ran, counting that one: the same rule
 as policy_eval_iterative.
 
-1. Tiny MDP, gamma = 0.9, tol = 1e-6. In block 11, evaluating pi_stay from v0 = 0 took 133
+1. Tiny MDP, gamma = 0.9, tol = 1e-6. Evaluating pi_stay from v0 = 0 (test_dp.py) took 133
    sweeps. Does value iteration take more, fewer or the same? Roughly how many, and why?
 2. Gridworld, gamma = 0.9, tol = 1e-8.
-   (a) Two-array. Block 11's bound allows at most 198 sweeps (change <= 10 in sweep 1, shrinking
+   (a) Two-array. test_dp.py's bound allows at most 198 sweeps (change <= 10 in sweep 1, shrinking
        by at least gamma per sweep), and evaluating the random policy took 134. Where does value
        iteration land?
    (b) In-place, states in index order (row 0, the top row, first): about the same, a bit

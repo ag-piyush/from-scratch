@@ -60,7 +60,7 @@ def test_backprop_reaches_only_the_action_taken(tmp_path):
         assert act_in != target_in                       # Act draws s, Target draws s'
 
 
-# ------------------------------------------------------------------------------- M2 (replay)
+# ------------------------------------------------------------------------- with a replay buffer
 
 from rl.dqn.replay import ReplayBuffer, train_replay  # noqa: E402
 

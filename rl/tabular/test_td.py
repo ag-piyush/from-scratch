@@ -1,4 +1,4 @@
-"""Tests for TD(0) vs constant-alpha Monte Carlo prediction (study topic #9), written before the
+"""Tests for TD(0) vs constant-alpha Monte Carlo prediction, written before the
 implementation.
 
 Fill in the two stub files in rl/tabular/ until these pass:
@@ -21,7 +21,7 @@ Write these down BEFORE you write any code (a line or two each)
 ---------------------------------------------------------------
 1. True values. What is V(C), without any algebra, and why? Then V(A)..V(E): why do they rise
    in a straight line from left to right?
-2. Learning curves (block 15). v starts at 0.5 on A..E. 100 runs (seeds) of 100 episodes each,
+2. Learning curves. v starts at 0.5 on A..E. 100 runs (seeds) of 100 episodes each,
    RMS error over A..E after every episode, averaged over the runs. In each run, TD(0) and MC
    see exactly the same episodes.
    (a) TD(0) with alpha = 0.1 vs constant-alpha MC with alpha = 0.02: which has the lower error
@@ -302,7 +302,7 @@ def test_learning_curve_rejects_an_unknown_method():
 
 
 # ---------------------------------------------------------------------------
-# 6. The experiment (block 15): run with -s and compare with what you wrote down
+# 6. The experiment: run with -s and compare with what you wrote down
 # ---------------------------------------------------------------------------
 def test_report_td_vs_mc():
     n_runs, n_episodes = 100, 100

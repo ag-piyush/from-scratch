@@ -1,4 +1,4 @@
-"""DQN with a replay buffer (M2): store every transition, train on random minibatches from the
+"""DQN with a replay buffer: store every transition, train on random minibatches from the
 store instead of on the transition just seen. Contract in test_replay.py's docstring.
 
     uv run pytest rl/dqn/test_replay.py -k buffer

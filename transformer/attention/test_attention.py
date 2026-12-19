@@ -4,7 +4,7 @@ Implement `transformer/attention/attention.py` from a blank file until these pas
 
     uv run pytest transformer/attention
 
-Done when (project tracker #1): output matches F.scaled_dot_product_attention on the
+Done when: output matches F.scaled_dot_product_attention on the
 same weights, causal mask included.
 
 The contract the tests rely on

@@ -1,6 +1,6 @@
 # nnviz
 
-**What it is:** a viewer for one training step of a small network. Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them) and draws them on one screen you can step through. A tool for the drills, not a drill: it wasn't written from a blank file here, so it stays out of the component index. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`).
+**What it is:** a viewer for one training step of a small network. Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them) and draws them on one screen you can step through. It wasn't written from a blank file here, so it stays out of the component index. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`).
 
 ![nnviz stepping through one training step of online DQN on CartPole: Act, Env step, Target, Loss, Backprop, Update](docs/viewer.gif)
 

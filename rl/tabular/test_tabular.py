@@ -1,4 +1,4 @@
-"""Tests for tabular policy evaluation (study topic #7), written before the implementation.
+"""Tests for tabular policy evaluation, written before the implementation.
 
 Implement the two files below from a blank file until these pass:
 
@@ -109,7 +109,7 @@ def uniform_pi(n_states=25, n_actions=4):
 
 
 # ---------------------------------------------------------------------------
-# The tiny MDP from M1-M3, built here so the tests don't depend on your gridworld.
+# The tiny MDP worked by hand, built here so the tests don't depend on your gridworld.
 # States: 0 = A, 1 = B, 2 = T (absorbing, reward 0). Two action slots everywhere:
 #   A: 0 = stay (+1, back to A), 1 = go (0, to B)
 #   B: both slots are exit (+10; to A w.p. leak, to T otherwise)
@@ -205,7 +205,7 @@ def test_gridworld_moves_and_walls(state, action, next_state, reward):
 # 2. r_pi_P_pi
 # ---------------------------------------------------------------------------
 def test_r_pi_P_pi_tiny_leaky_matches_your_hand_computation():
-    # M5 step 1: R_pi = [0.5, 10] and P_pi = [[0.5, 0.5], [0.1, 0]], now with T kept as a state.
+    # By hand: R_pi = [0.5, 10] and P_pi = [[0.5, 0.5], [0.1, 0]], now with T kept as a state.
     p, R = tiny_mdp(leak=0.1)
     r_pi, P_pi = pred.r_pi_P_pi(p, R, PI_HALF)
     np.testing.assert_allclose(r_pi, [0.5, 10.0, 0.0], atol=1e-12)
@@ -249,14 +249,14 @@ def test_r_pi_weights_by_pi_not_a_plain_average():
 @pytest.mark.parametrize(
     "leak, pi, gamma, expected",
     [
-        # M1 and M3, no leak
+        # no leak
         (0.0, PI_STAY, 0.9, [10.0, 10.0, 0.0]),
         (0.0, PI_GO, 0.9, [9.0, 10.0, 0.0]),
         (0.0, PI_HALF, 0.9, [100 / 11, 10.0, 0.0]),
-        # M4: at gamma = 0.5 the ranking flips
+        # at gamma = 0.5 the ranking flips
         (0.0, PI_STAY, 0.5, [2.0, 10.0, 0.0]),
         (0.0, PI_GO, 0.5, [5.0, 10.0, 0.0]),
-        # M3: leaky exit
+        # leaky exit
         (0.1, PI_HALF, 0.9, [9.81354269, 10.88321884, 0.0]),
         # a policy you haven't solved by hand: 80/20 stay/go, leaky exit
         (0.1, tiny_pi(0.8), 0.9, [9.85595, 10.88704, 0.0]),
@@ -378,7 +378,7 @@ def test_mc_returns_follows_pi_not_a_uniform_choice():
 
 
 def test_mc_returns_tiny_leaky_distribution():
-    # M5 step 3: ~45% of episodes are "go, exit, end" = exactly 9, and nothing is below 9.
+    # ~45% of episodes are "go, exit, end" = exactly 9, and nothing is below 9.
     p, R = tiny_mdp(leak=0.1)
     G = pred.mc_returns(p, R, PI_HALF, 0.9, 0, 4000, 60, np.random.default_rng(5))
     assert G.min() >= 9.0 - 1e-9

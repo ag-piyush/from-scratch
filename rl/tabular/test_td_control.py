@@ -1,4 +1,4 @@
-"""Tests for TD control: SARSA, Q-learning and Expected Sarsa on Cliff Walking (study topic #10),
+"""Tests for TD control: SARSA, Q-learning and Expected Sarsa on Cliff Walking,
 written before the implementation.
 
 Fill in the two stub files in rl/tabular/ until these pass:
@@ -505,7 +505,7 @@ def test_every_method_learns(method):
 
 
 # ---------------------------------------------------------------------------
-# 6. The experiment (block 17): run with -s and compare with what you wrote down
+# 6. The experiment: run with -s and compare with what you wrote down
 # ---------------------------------------------------------------------------
 def path_map(states):
     grid = [["." for _ in range(12)] for _ in range(4)]

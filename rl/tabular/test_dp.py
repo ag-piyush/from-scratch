@@ -1,4 +1,4 @@
-"""Tests for iterative policy evaluation and policy iteration (study topic #8, M3), written before
+"""Tests for iterative policy evaluation and policy iteration, written before
 the implementation.
 
 Implement this file from a blank file until these pass:
@@ -10,11 +10,11 @@ Implement this file from a blank file until these pass:
 Done when: the sweep counts match what you wrote down (or you can say why they don't), iterative
 evaluation lands within its stopping bound of the linear solve, and policy iteration reproduces
 Figure 3.5 and beats every deterministic policy on a small random MDP.
-Next in this folder: value_iteration and the gambler's problem (M4).
+Next in this folder: value_iteration and the gambler's problem.
 
 Write these down BEFORE you write any code
 ------------------------------------------
-The tiny MDP from block 10 (A, B, T; stay / go / exit), no leak, gamma = 0.9, v0 = 0, tol = 1e-10.
+The tiny MDP (A, B, T; stay / go / exit; see test_tabular.py), no leak, gamma = 0.9, v0 = 0, tol = 1e-10.
 A "sweep" updates every state once. policy_eval_iterative stops after the first sweep whose
 largest change, max over s of |v_new(s) - v_old(s)|, is below tol. It reports how many sweeps it
 ran, counting that last one.
@@ -211,7 +211,7 @@ def test_greedy_policy_switches_to_the_best_action_not_just_a_better_one():
 @pytest.mark.parametrize(
     "gamma, v, pi_current, expected",
     [
-        # Block 10, round 1: from v_go = [9, 10, 0], q(A, stay) = 9.1 > q(A, go) = 9.
+        # Policy iteration by hand, round 1: from v_go = [9, 10, 0], q(A, stay) = 9.1 > q(A, go) = 9.
         (0.9, [9.0, 10.0, 0.0], PI_GO, [0, 0, 0]),
         # gamma = 0.5, from v_stay = [2, 10, 0]: q(A, stay) = 2 < q(A, go) = 5.
         (0.5, [2.0, 10.0, 0.0], PI_STAY, [1, 0, 0]),
@@ -235,7 +235,7 @@ def test_greedy_policy_does_not_modify_its_inputs():
 
 @pytest.mark.parametrize("seed", range(5))
 def test_greedy_policy_step_obeys_the_improvement_theorem(seed):
-    # The theorem from block 10: pi' greedy in q_pi  =>  v_pi' >= v_pi in every state, and if
+    # The policy improvement theorem: pi' greedy in q_pi  =>  v_pi' >= v_pi in every state, and if
     # pi' changed anywhere, some state gets strictly better.
     p, R = random_mdp(6, 4, seed=100 + seed)
     rng = np.random.default_rng(200 + seed)

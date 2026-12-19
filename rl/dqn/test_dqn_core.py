@@ -1,4 +1,4 @@
-"""Tests for DQN's core (study topic #11, M1: from a table to a network), written before the
+"""Tests for DQN's core (from a table to a network), written before the
 implementation.
 
 Fill in the two stub files in rl/dqn/ until these pass:
@@ -10,7 +10,7 @@ Fill in the two stub files in rl/dqn/ until these pass:
 Done when: every test passes, including the toy example's hand numbers (3.7, 0.85, 3.85, 1.85),
 and you've answered the two questions below.
 
-No replay buffer and no target network yet: those are M2 and M3. Everything here uses one network.
+No replay buffer and no target network yet: those come later. Everything here uses one network.
 
 The contract
 ------------
