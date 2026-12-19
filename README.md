@@ -14,7 +14,7 @@ flowchart TD
     attn["Causal attention"] -->|its attention layer| gpt["Tiny GPT"]
   end
   subgraph rlt["Reinforcement learning"]
-    dp["Planning with a known model<br/>(policy and value iteration)"] -.->|drop the model| ql["Learning from experience<br/>(TD, SARSA, Q-learning)"]
+    dp["Planning with a known model<br/>(policy and value iteration)"] -.->|drop the model| ql["Learning from experience<br/>(TD, SARSA,<br/>Q-learning)"]
     ql -.->|a network in place of the Q table| dqn["DQN 🎥"]
   end
 ```
