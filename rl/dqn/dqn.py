@@ -27,9 +27,9 @@ def td_target(q_net, rewards, next_obs, terminated, gamma):
     return y
 
 
-def dqn_loss(q_net, obs, actions, rewards, next_obs, terminated, gamma):
+def dqn_loss(q_net, obs, actions, rewards, next_obs, terminated, gamma, target_net=None):
     """0.5 * mean (y - Q(s, a))^2, a scalar tensor."""
-    y = td_target(q_net, rewards, next_obs, terminated, gamma)
+    y =  td_target(q_net, rewards, next_obs, terminated, gamma) if not target_net else td_target(target_net, rewards, next_obs, terminated, gamma)
     q_taken_values = q_taken(q_net, obs, actions)
     return 0.5 * torch.mean((y - q_taken_values) ** 2)
 
