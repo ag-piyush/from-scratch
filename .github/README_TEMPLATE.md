@@ -13,7 +13,7 @@
 **Checked against:** <the reference, e.g. `torch.nn.functional.scaled_dot_product_attention` with the same weights and causal mask, or "the IQL paper's normalized score on hopper-medium">
 
 ```bash
-uv run pytest <topic>/<component>
+uv run pytest <track>/<component>
 ```
 
 **Result:** <one number, plot or sample output, e.g. "max abs diff 3e-7 vs reference" or a loss curve image>

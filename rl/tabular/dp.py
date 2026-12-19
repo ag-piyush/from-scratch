@@ -10,7 +10,7 @@ Arrays, not classes. S = number of states, A = number of actions.
 A deterministic policy is a one-hot pi: a single 1.0 per row. Its action in s is pi[s].argmax().
 Full contract: the docstring of test_dp.py.
 
-Fill in every function, top to bottom, and check one at a time:
+Check one function at a time:
     uv run pytest rl/tabular/test_dp.py -k greedy
     uv run pytest rl/tabular/test_dp.py -k eval_iterative
     uv run pytest rl/tabular/test_dp.py -k policy_iteration

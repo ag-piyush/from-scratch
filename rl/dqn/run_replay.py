@@ -1,4 +1,4 @@
-"""Run DQN with a replay buffer (no target network yet) on CartPole-v1, same seeds and settings as
+"""Run DQN with a replay buffer (no target network) on CartPole-v1, same seeds and settings as
 run_online.py, so the two curves compare directly.
 
     uv run python -m rl.dqn.run_replay                      # 5 seeds x 300 episodes

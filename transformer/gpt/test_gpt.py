@@ -1,15 +1,11 @@
 """Tests for the tiny char-level GPT, written before the implementation.
 
-Implement the two files below from a blank file until these pass:
-
-    uv run pytest transformer/gpt
+Covers:
 
     transformer/gpt/data.py    CharCodec, get_batch
     transformer/gpt/gpt.py     GPTConfig, MLP, Block, GPT
 
-Done when: trains on the M4, loss falls steadily, samples are
-recognisably text. The tests below are the CPU-sized gates on the way there; the M4 run
-at the bottom of this docstring is the real finish line.
+    uv run pytest transformer/gpt
 
 Build in this order (each step ends at a test group below, top to bottom)
 -------------------------------------------------------------------------
@@ -57,7 +53,7 @@ GPT(config)                          an nn.Module
     generate(idx: (B, T), max_new_tokens: int) -> (B, T + max_new_tokens)
         Samples from softmax(logits[:, -1]) one token at a time, feeding the context back
         in, cropped to the last block_size tokens. Plain multinomial; temperature, top-k,
-        top-p and beam search come later.
+        top-p and beam search aren't implemented.
     Layer names (GPT-2's, so its weights can be loaded later):
         self.transformer = nn.ModuleDict(dict(wte=..., wpe=..., h=nn.ModuleList(...), ln_f=...))
         self.lm_head = nn.Linear(C, V, bias=False), weight tied to transformer.wte.weight

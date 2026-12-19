@@ -1,11 +1,8 @@
 """Tests for causal multi-head self-attention, written before the implementation.
 
-Implement `transformer/attention/attention.py` from a blank file until these pass:
+Covers `transformer/attention/attention.py`:
 
     uv run pytest transformer/attention
-
-Done when: output matches F.scaled_dot_product_attention on the
-same weights, causal mask included.
 
 The contract the tests rely on
 ------------------------------

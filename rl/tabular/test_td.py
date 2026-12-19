@@ -1,14 +1,11 @@
 """Tests for TD(0) vs constant-alpha Monte Carlo prediction, written before the
 implementation.
 
-Fill in the two stub files in rl/tabular/ until these pass:
+Covers the two files in rl/tabular/:
     random_walk.py   episode, true_values
     td.py            td0_update, mc_update, rms_error, learning_curve
 
     uv run pytest rl/tabular/test_td.py
-
-Done when: both updates match the hand-worked episodes, the walk passes its statistical checks,
-and you've compared the learning curves with what you wrote down (or can say why they differ).
 
 The random walk (S&B Example 6.2)
 ---------------------------------

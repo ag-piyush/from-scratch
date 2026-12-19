@@ -1,15 +1,11 @@
 """Tests for tabular policy evaluation, written before the implementation.
 
-Implement the two files below from a blank file until these pass:
-
-    uv run pytest rl/tabular
+Covers:
 
     rl/tabular/gridworld.py     make_gridworld
     rl/tabular/prediction.py    r_pi_P_pi, policy_eval_linear, horizon_for_tolerance, mc_returns
 
-Done when: the linear solve reproduces Sutton & Barto's Figure 3.2, Monte Carlo agrees with
-the linear solve within its error bars, and the rollout horizon comes from a bound you derived.
-#8 (policy iteration, value iteration) and #9 (TD(0)) will add to this folder.
+    uv run pytest rl/tabular
 
 Write these down BEFORE you write any code
 ------------------------------------------

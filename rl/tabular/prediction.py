@@ -5,7 +5,7 @@ Arrays, not classes. S = number of states, A = number of actions.
     R[s, a]       rewards                      shape (S, A)
     pi[s, a]      policy, each row sums to 1   shape (S, A)
 
-Fill in every TODO, top to bottom, and check one function at a time:
+Check one function at a time:
     uv run pytest rl/tabular -k r_pi_P_pi
     uv run pytest rl/tabular -k policy_eval_linear
     uv run pytest rl/tabular -k horizon
@@ -25,7 +25,6 @@ def r_pi_P_pi(p, R, pi):
     S, A = R.shape
     r_pi = np.zeros(S)
     P_pi = np.zeros((S, S))
-    # TODO: fill r_pi and P_pi from the two formulas above. Plain loops over s and a are fine.
     for s in range(S):
         for a in range(A):
             r_pi[s] += pi[s, a]*R[s, a]
@@ -38,7 +37,6 @@ def r_pi_P_pi(p, R, pi):
 
 def policy_eval_linear(p, R, pi, gamma):
     """Exact v_pi from (I - gamma * P_pi) v = r_pi. Returns v, shape (S,)."""
-    # TODO: get r_pi and P_pi, build the matrix, then np.linalg.solve (don't form the inverse).
     # The identity's size has to come from the inputs, not a hard-coded number.
     r_pi, P_pi = r_pi_P_pi(p, R, pi)
     v_pi = np.linalg.solve((np.identity(r_pi.size) - gamma * P_pi), r_pi)
@@ -47,8 +45,6 @@ def policy_eval_linear(p, R, pi, gamma):
 
 def horizon_for_tolerance(gamma, r_max, tol):
     """Smallest integer H >= 0 with  r_max * gamma**H / (1 - gamma) <= tol."""
-    # TODO: invert the bound with logs (ln(gamma) < 0 flips the inequality), round up,
-    # clamp at 0, and return a Python int.
     target = tol*(1-gamma)/r_max                    # need gamma**H <= target
     H = math.ceil(math.log(target)/math.log(gamma)) # ln(gamma) < 0 flips <= into >=
     return max(0, H)                                # tol loose enough that H = 0 already works
@@ -66,7 +62,6 @@ def mc_returns(p, R, pi, gamma, s0, n_episodes, horizon, rng):
     returns = np.zeros(n_episodes)
     for i in range(n_episodes):
         s = s0
-        # TODO: run `horizon` steps from s, adding each discounted reward into returns[i].
         # Sampling: rng.choice(n, p=probs) draws an index in 0..n-1 with those probabilities.
         discount = 1                                # weight on the very first reward
         for t in range(horizon):

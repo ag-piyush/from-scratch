@@ -44,6 +44,6 @@ for step in range(n_steps):
 - `update` must come after `optimizer.step()`. With an input, it also shows the output on that input before and after the step.
 - The viewer re-reads the file every 3 seconds, so you can leave it open while training runs.
 
-**Limits:** MLPs only for now. Hidden layers show their first 8 units (change it with `units=`). The trace stores only the drawn units, plus per-layer norms computed on the full matrices.
+**Limits:** MLPs only. Hidden layers show their first 8 units (change it with `units=`). The trace stores only the drawn units, plus per-layer norms computed on the full matrices.
 
 **Gotcha:** the gradient training uses is the batch mean, but the screen follows one sample. Reading `.grad` after `loss.backward()` would show the batch's gradient on that sample's activations, a mix of two things. So `backward()` runs its own pass for the one sample.

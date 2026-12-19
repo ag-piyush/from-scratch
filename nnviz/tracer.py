@@ -10,7 +10,7 @@ Every `every` steps, a Record collects the stages you name, in order:
 Records are appended to a JSON Lines file that `python -m nnviz <file>` draws.
 
 Works with any model whose nn.Linear layers run one after another with elementwise
-activations between them (an MLP, like rl/dqn/q_net.py). Other architectures come later.
+activations between them (an MLP, like rl/dqn/q_net.py).
 """
 
 import json

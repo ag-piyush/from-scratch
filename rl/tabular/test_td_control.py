@@ -1,15 +1,12 @@
 """Tests for TD control: SARSA, Q-learning and Expected Sarsa on Cliff Walking,
 written before the implementation.
 
-Fill in the two stub files in rl/tabular/ until these pass:
+Covers the two files in rl/tabular/:
     cliff_walking.py   the grid constants and step
     td_control.py      epsilon_greedy_probs, epsilon_greedy_action, sarsa_target,
                        q_learning_target, expected_sarsa_target, run_episode, train, greedy_path
 
     uv run pytest rl/tabular/test_td_control.py
-
-Done when: the targets and the scripted episode match the hand-worked numbers, and you've compared
-the report with what you wrote down (or can say why they differ).
 
 Cliff Walking (S&B Example 6.6)
 -------------------------------

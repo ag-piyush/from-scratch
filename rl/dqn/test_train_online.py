@@ -1,13 +1,10 @@
 """Tests for naive online DQN training, written before the
 implementation.
 
-Fill in the stub rl/dqn/train.py until these pass:
+Covers rl/dqn/train.py:
     linear_epsilon, train_online
 
-    uv add gymnasium            # once, if it isn't a dependency yet
     uv run pytest rl/dqn/test_train_online.py
-
-Then do the run (see README) and compare it with the prediction you wrote down.
 
 "Online" means: one env step -> one transition -> one gradient step on a batch of ONE -> throw the
 transition away. One network, which also computes its own target. No replay buffer, no

@@ -1,6 +1,6 @@
 # Causal multi-head attention
 
-**What it is:** causal multi-head self-attention, the core of a decoder-only transformer. `attention(q, k, v)` is scaled dot-product attention written out step by step (scores, scale, causal mask, softmax, weighted sum of values). `CausalSelfAttention` wraps it with GPT-2's layer names (`c_attn`, `c_proj`) so pretrained GPT-2 weights load straight in. Heads are computed in a loop over channel slices for now.
+**What it is:** causal multi-head self-attention, the core of a decoder-only transformer. `attention(q, k, v)` is scaled dot-product attention written out step by step (scores, scale, causal mask, softmax, weighted sum of values). `CausalSelfAttention` wraps it with GPT-2's layer names (`c_attn`, `c_proj`) so pretrained GPT-2 weights load straight in. Heads are computed in a loop over channel slices.
 
 **Checked against:** `torch.nn.functional.scaled_dot_product_attention` with the same weights and causal mask: outputs and gradients, in float32 and float64, for one head and many, and a check that changing future tokens never changes earlier outputs.
 

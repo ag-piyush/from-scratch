@@ -1,16 +1,13 @@
 """Tests for DQN's core (from a table to a network), written before the
 implementation.
 
-Fill in the two stub files in rl/dqn/ until these pass:
+Covers the two files in rl/dqn/:
     q_net.py   QNet
     dqn.py     q_taken, td_target, dqn_loss, epsilon_greedy
 
     uv run pytest rl/dqn/test_dqn_core.py
 
-Done when: every test passes, including the toy example's hand numbers (3.7, 0.85, 3.85, 1.85),
-and you've answered the two questions below.
-
-No replay buffer and no target network yet: those come later. Everything here uses one network.
+No replay buffer and no target network: everything here uses one network.
 
 The contract
 ------------

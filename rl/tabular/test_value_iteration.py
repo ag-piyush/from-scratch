@@ -1,12 +1,8 @@
 """Tests for value iteration, written before the implementation.
 
-Add value_iteration to rl/tabular/dp.py (below policy_iteration) until these pass:
+Covers value_iteration in rl/tabular/dp.py:
 
     uv run pytest rl/tabular/test_value_iteration.py
-
-Done when: the sweep counts match what you wrote down (or you can say why they don't), v lands
-within its stopping bound of v*, and the policy it returns is optimal (Figure 3.5, and brute force
-over every deterministic policy of small random MDPs).
 
 Write these down BEFORE you write any code (a line or two each)
 ---------------------------------------------------------------

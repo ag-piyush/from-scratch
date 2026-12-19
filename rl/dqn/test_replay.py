@@ -1,13 +1,13 @@
 """Tests for the replay buffer and DQN training with it, written before the
 implementation.
 
-Fill in the stub rl/dqn/replay.py until these pass:
+Covers rl/dqn/replay.py:
     ReplayBuffer, train_replay
 
     uv run pytest rl/dqn/test_replay.py -k buffer
     uv run pytest rl/dqn/test_replay.py
 
-Then do the run (see README) and compare it with the online baseline (last-50 mean 110 +/- 17).
+The online baseline it compares with: last-50 mean 110 +/- 17.
 
 The contract
 ------------

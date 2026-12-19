@@ -1,16 +1,11 @@
 """Tests for iterative policy evaluation and policy iteration, written before
 the implementation.
 
-Implement this file from a blank file until these pass:
-
-    uv run pytest rl/tabular/test_dp.py
+Covers:
 
     rl/tabular/dp.py     greedy_policy, policy_eval_iterative, policy_iteration
 
-Done when: the sweep counts match what you wrote down (or you can say why they don't), iterative
-evaluation lands within its stopping bound of the linear solve, and policy iteration reproduces
-Figure 3.5 and beats every deterministic policy on a small random MDP.
-Next in this folder: value_iteration and the gambler's problem.
+    uv run pytest rl/tabular/test_dp.py
 
 Write these down BEFORE you write any code
 ------------------------------------------

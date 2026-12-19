@@ -1,14 +1,10 @@
 """Tests for the Bellman operators, written before the implementation.
 
-Implement this file from a blank file until these pass:
-
-    uv run pytest rl/tabular/test_operators.py
+Covers:
 
     rl/tabular/operators.py     q_from_v, T_pi, T_star
 
-Done when: all three operators match your hand numbers on the tiny MDP, leave v_pi and v*
-unchanged (Figure 3.2 and Figure 3.5), and the contraction check never exceeds gamma.
-Next in this folder: greedy_policy, policy_eval_iterative, policy_iteration.
+    uv run pytest rl/tabular/test_operators.py
 
 Write these down BEFORE you write any code
 ------------------------------------------
@@ -212,7 +208,7 @@ def test_T_pi_tiny_leaky_matches_your_hand_computation():
 
 @pytest.mark.parametrize("gamma", [0.0, 0.5, 0.9, 0.99])
 def test_T_pi_equals_r_pi_plus_gamma_P_pi_v(gamma):
-    # The matrix form from #7: T_pi v = r_pi + gamma * P_pi v. A non-uniform policy, so
+    # The matrix form from policy evaluation (test_tabular.py): T_pi v = r_pi + gamma * P_pi v. A non-uniform policy, so
     # "weight by pi" and "plain average over actions" give different answers.
     p, R = random_mdp(5, 5, seed=7)
     rng = np.random.default_rng(8)
