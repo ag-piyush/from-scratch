@@ -2,6 +2,10 @@
 
 **What it is:** a viewer for one training step of a small network. Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them) and draws them on one screen you can step through. A tool for the drills, not a drill: it wasn't written from a blank file here, so it stays out of the component index. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`).
 
+![nnviz stepping through one training step of online DQN on CartPole: Act, Env step, Target, Loss, Backprop, Update](docs/viewer.gif)
+
+*One recorded step of online DQN on CartPole (seed 0, env step 20,000), stage by stage. Blue: activations. Orange: gradients. Dashed: ReLU units that are off.*
+
 **Checked against:** plain PyTorch doing the same thing by hand. Activations against a manual forward pass, per-sample gradients (at every unit and on every weight) against a separate `loss.backward()` with `retain_grad()`, ΔW against the weights before and after `optimizer.step()`. Also checked: forward passes under `torch.no_grad()` inside the loss (such as a TD target) are ignored, and `.grad` is never touched.
 
 ```bash

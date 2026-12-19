@@ -134,7 +134,8 @@ def main():
     print(f"\nlast-50 average per seed: " + " ".join(f"{x:.0f}" for x in last50))
     print(f"mean {np.mean(last50):.1f} +/- {np.std(last50) / np.sqrt(len(last50)):.1f} (1 SE over seeds)")
 
-    out = pathlib.Path(__file__).parent / "results" / "online_run.json"
+    # a traced run is a look, not a result: keep it out of results/ (runs/ is gitignored)
+    out = (pathlib.Path("runs") if args.trace else pathlib.Path(__file__).parent / "results") / "online_run.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps({
         "kind": "online",

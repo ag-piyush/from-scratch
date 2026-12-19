@@ -125,7 +125,8 @@ def main():
             print(f"online baseline, same seeds: " + " ".join(f"{x:.0f}" for x in b50)
                   + f"   mean {np.mean(b50):.1f} +/- {np.std(b50) / np.sqrt(len(b50)):.1f}")
 
-    out = results / "replay_run.json"
+    # a traced run is a look, not a result: keep it out of results/ (runs/ is gitignored)
+    out = (pathlib.Path("runs") if args.trace else results) / "replay_run.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps({
         "kind": "replay",

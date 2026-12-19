@@ -18,7 +18,19 @@ uv run python -m rl.dqn.run_online --seeds 1 --trace  # step through training st
 uv run python -m rl.dqn.run_replay --seeds 1 --trace  # same for M2, plus a Sample stage for the replayed transition
 ```
 
-`--trace` writes `runs/dqn_online_seed0.jsonl` and opens the nnviz viewer at http://127.0.0.1:8766/, which fills in as training runs: six stages per recorded step (Act, Env step, Target, Loss, Backprop, Update). What each stage shows is set in `viz.py`; tracing doesn't change training (`test_viz.py` checks the returns and weights are identical with and without it). Reopen a finished trace with `uv run python -m nnviz runs/dqn_online_seed0.jsonl` (M2: `runs/dqn_replay_seed0.jsonl`). In M2 the update trains on a random minibatch, so the screen follows one replayed transition (row 1 of 64, with how long ago it was stored); Backprop shows that transition's gradient, while the optimizer gets the batch mean.
+`--trace` writes `runs/dqn_online_seed0.jsonl` and opens the nnviz viewer at http://127.0.0.1:8766/, which fills in as training runs: six stages per recorded step (Act, Env step, Target, Loss, Backprop, Update). What each stage shows is set in `viz.py`; tracing doesn't change training (`test_viz.py` checks the returns and weights are identical with and without it). Reopen a finished trace with `uv run python -m nnviz runs/dqn_online_seed0.jsonl` (M2: `runs/dqn_replay_seed0.jsonl`). In M2 the update trains on a random minibatch, so the screen follows one replayed transition (row 1 of 64, with how long ago it was stored); Backprop shows that transition's gradient, while the optimizer gets the batch mean. A traced run saves its results JSON to `runs/` rather than `results/`, so a quick look never overwrites a full run.
+
+![M1 Backprop stage at env step 20,000](img/m1-backprop.png)
+
+*M1, seed 0, env step 20,000, Backprop: the gradient starts at Q(s, left), the action taken, and spreads back through every unit that was on. Q(s, right) gets none.*
+
+![M1 Update stage at the same step](img/m1-update.png)
+
+*M1, the same step, Update: Q(s, left) and its label y, before and after Adam's step.*
+
+![M2 Sample stage](img/m2-sample.png)
+
+*M2, Sample: the update trains on one row of a random batch of 64, here a transition stored 11,017 steps earlier.*
 
 `--live` serves a local page (`live.html`, via `live.py`, standard library only) at http://127.0.0.1:8765/ and replays a greedy episode every 25 episodes. If the port is busy it moves to the next free one. Every run also writes `results/online_run.json`, which you can replay later on the visual notes page ("Watch your agent").
 
