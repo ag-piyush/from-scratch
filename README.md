@@ -1,60 +1,60 @@
 # from-scratch
- 
+
 [![tests](https://github.com/ag-piyush/from-scratch/actions/workflows/tests.yml/badge.svg)](https://github.com/ag-piyush/from-scratch/actions/workflows/tests.yml)
- 
-From-scratch building blocks of modern ML: transformers and LLMs, deep and offline RL, post-training and GPU kernels, each checked against a reference.
- 
-Every component here is written from a blank file in PyTorch or NumPy and comes with a test that compares it against a reference implementation or a published result. Each folder has a short README covering what it is, what it's checked against, one result, and one gotcha hit along the way.
- 
-## Index
- 
-<!-- Add a row when a component lands. Checked against = what its test compares to. -->
- 
-| Component | Folder | Checked against | Status |
-|---|---|---|---|
-| Causal multi-head attention | `transformer/attention` | `F.scaled_dot_product_attention` (causal mask) | ✅ done |
-| Tiny char-level GPT | `transformer/gpt` | `nn.TransformerEncoderLayer` (pre-norm, causal mask), loss at init = ln(V), overfit one batch | ✅ done |
-| Tabular policy evaluation (linear solve + Monte Carlo) | `rl/tabular` | Sutton & Barto Figure 3.2, a hand-solved 3-state MDP, the Bellman equation, Monte Carlo vs the linear solve | ✅ done |
-| Bellman operators (q from v, T_π, T\*) | `rl/tabular` | Hand-computed values on a 3-state MDP, v_π (Figure 3.2) and v\* (Figure 3.5) as fixed points, the matrix form r_π + γP_π v, a contraction check | ✅ done |
-| Iterative policy evaluation and policy iteration | `rl/tabular` | Hand-worked sweep counts on a 3-state MDP, the stopping bound γ/(1 − γ)·tol vs the linear solve, the policy improvement theorem, v\* (Figure 3.5), brute force over every deterministic policy of a small random MDP | ✅ done |
-| Value iteration | `rl/tabular` | One sweep vs T\* and vs one step of truncated policy iteration, the hand-worked table on a 3-state MDP, sweep counts vs the contraction bound, the stopping bound γ/(1 − γ)·tol vs v\* (Figure 3.5), brute force over every deterministic policy of small random MDPs | ✅ done |
-| TD(0) vs constant-α Monte Carlo (random walk) | `rl/tabular` | Hand-worked episodes (online TD(0) vs MC), every-visit updates, the walk's exit probability and mean episode length vs a fair coin, exact values vs the Bellman equation, learning curves vs a replay of the same episodes | ✅ done |
-| SARSA, Q-learning and Expected Sarsa (Cliff Walking) | `rl/tabular` | Hand-worked targets and a scripted episode for all three methods, every grid transition vs the rules, ε-greedy frequencies (ties included), Expected Sarsa as SARSA averaged over a′ and as Q-learning at ε = 0, training vs a replay of the same episodes | ✅ done |
-| DQN core: Q-network, TD target, semi-gradient loss, ε-greedy | `rl/dqn` | A hand-worked linear Q (target 3.7, one SGD step moves only b_R by 0.85), no gradient through the frozen target, terminal transitions, batch mean, ε-greedy frequencies | 🚧 core done, CartPole run next |
- 
+
+Pieces of modern ML rebuilt from a blank file in PyTorch or NumPy: transformer attention and a small GPT, and reinforcement learning from tabular methods to DQN.
+
+Every piece is tested against a reference: the library version it imitates, a hand-worked example, or a published figure. Pieces build on each other where they can, so the GPT runs on the attention module written here rather than PyTorch's. Each folder's README gives what the piece is, what it's checked against, one result, and one bug or surprise hit along the way.
+
+## Map
+
+```mermaid
+flowchart TD
+  subgraph trk["Transformers"]
+    attn["Causal attention"] -->|its attention layer| gpt["Tiny GPT"]
+  end
+  subgraph rlt["Reinforcement learning"]
+    dp["Planning with a known model<br/>(policy and value iteration)"] -.->|drop the model| ql["Learning from experience<br/>(TD, SARSA, Q-learning)"]
+    ql -.->|a network in place of the Q table| dqn["DQN 🎥"]
+  end
+```
+
+Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code doesn't. 🎥: something to watch in its README. Each track's README has its full map.
+
+## Tracks
+
+| Track | What's inside |
+|---|---|
+| [Transformers](transformer/) | Causal multi-head attention that matches PyTorch's to rounding error, and a tiny GPT built on it that writes fake Shakespeare |
+| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥 |
+
+## Good first stops
+
+- [Why a freshly initialized GPT starts at loss 83 instead of 4.17](transformer/gpt/README.md)
+- [How dropping one γ made numpy return −5.9 × 10¹⁴ instead of raising an error](rl/tabular/README.md#tabular-policy-evaluation)
+- [One DQN update on CartPole, stage by stage](nnviz/README.md)
+
 ## Tools
 
-Not written from a blank file, so not in the index above.
-
-| Tool | Folder | What it does |
-|---|---|---|
-| nnviz | `nnviz` | Records one training step every N steps (forward pass, one sample's backward pass, the weight update) and draws it in a step-through viewer. Hooked into DQN: `uv run python -m rl.dqn.run_online --trace` (online), `uv run python -m rl.dqn.run_replay --trace` (with a replay buffer) |
+**[nnviz](nnviz/)** records one training step of a small network every N steps (the forward pass, one sample's backward pass, the weight update) and lets you step through it. It was built for this repo rather than rebuilt from a blank file. DQN uses it: `uv run python -m rl.dqn.run_online --seeds 1 --trace`.
 
 ## Layout
- 
-```
-transformer/     attention, GPT, sampling and decoding, KV cache
-tokenization/    BPE
-rl/              tabular policy evaluation, policy iteration, value iteration, TD(0) and TD control (SARSA, Q-learning), DQN, PPO, IQL, Decision Transformer
-post_training/   GRPO objective, LoRA
-gpu_kernels/     Triton kernels
-```
- 
-Each component lives in `<topic>/<component>/` with its implementation, a `test_*.py`, and a README (template in [`.github/README_TEMPLATE.md`](.github/README_TEMPLATE.md)).
- 
+
+Each component lives in `<track>/<component>/` with its implementation, its tests (`test_*.py`) and a README ([template](.github/README_TEMPLATE.md)). Each track folder has a README with the track's map and one line per component.
+
 ## Running
- 
+
 Requires [uv](https://docs.astral.sh/uv/).
- 
+
 ```bash
 uv sync                                  # install dependencies
 uv run pytest                            # run every test
 uv run pytest transformer/attention      # run one component's tests
 uv run python -m transformer.gpt.train   # train the tiny GPT (needs the dataset; see transformer/gpt/README.md)
 ```
- 
+
 Tests run on CPU in CI for every push. Tests import by path from the repo root, e.g. `from transformer.attention.attention import ...`.
- 
+
 ## License
- 
+
 [MIT](LICENSE)

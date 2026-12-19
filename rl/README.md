@@ -1,0 +1,43 @@
+# Reinforcement learning
+
+Reinforcement learning, built in the order its ideas depend on each other. It starts with small MDPs whose rules are known exactly, so values can be computed instead of learned. Then the model is taken away and the same values are learned from sampled experience. Then the Q table is swapped for a neural network.
+
+## Map
+
+```mermaid
+flowchart TD
+  subgraph tabular["rl/tabular"]
+    pe["Policy evaluation"]
+    ops["Bellman operators"]
+    dp["Policy iteration,<br/>value iteration"]
+    td["TD(0) vs Monte Carlo"]
+    ctrl["SARSA<br/>Q-learning<br/>Expected Sarsa"]
+    pe --> dp
+    ops --> dp
+    dp -.->|drop the model, learn from samples| td
+    td -.->|learn Q and act on it| ctrl
+  end
+  subgraph deep["rl/dqn"]
+    dqn["DQN 🎥"]
+  end
+  ctrl -.->|a network in place of the Q table| dqn
+```
+
+Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code doesn't. 🎥: something to watch in its README.
+
+## Components
+
+- **[Policy evaluation](tabular/README.md#tabular-policy-evaluation)**: what each square of Sutton & Barto's gridworld is worth under a random policy, solved exactly and then by sampling. Dropping one γ made the matrix singular, and numpy returned values near −5.9 × 10¹⁴ instead of raising an error.
+  *Checked against:* Sutton & Barto's Figure 3.2 and a hand-solved 3-state MDP.
+- **[Bellman operators](tabular/README.md#bellman-operators)**: the three one-step backups that everything after them repeats. Over 2,000 random pairs, the worst contraction ratio lands exactly on γ, and the gridworld's jump from A to A′ explains why.
+  *Checked against:* hand-computed values on a 3-state MDP, and the values in Figures 3.2 and 3.5 as fixed points.
+- **[Policy iteration](tabular/README.md#iterative-policy-evaluation-and-policy-iteration)**: starting from "always go north", it reaches the optimal gridworld values in 3 evaluations, out of about 10¹⁵ deterministic policies.
+  *Checked against:* brute force over every deterministic policy of a small random MDP, and Figure 3.5.
+- **[Value iteration](tabular/README.md#value-iteration)**: why a greedy policy that stops changing is no signal to stop, and why sweeping in place takes 42 sweeps where two arrays take 198.
+  *Checked against:* one sweep against the Bellman optimality operator, sweep counts against the contraction bound, and brute force over small random MDPs.
+- **[TD(0) vs Monte Carlo](tabular/README.md#td0-vs-constant-α-monte-carlo)**: learning values from experience alone, with no model. On the 5-state random walk, TD(0) beats constant-α Monte Carlo at every step size tried, from the first episode on.
+  *Checked against:* hand-worked episodes and the walk's exact values from the Bellman equation.
+- **[SARSA, Q-learning and Expected Sarsa](tabular/README.md#sarsa-vs-q-learning-vs-expected-sarsa-cliff-walking)**: three update targets, three routes past the cliff. Q-learning learns the shortest path but earns the least while learning it, because exploring right next to the edge keeps knocking it off.
+  *Checked against:* hand-worked targets and a scripted episode for all three, and every grid transition against the rules.
+- **[DQN](dqn/README.md)** 🎥: Q-learning with a neural network, on CartPole, trained online and from a replay buffer. Trained online it learns and then collapses: one seed balanced the pole for the full 500 steps nine times, then fell back to about 60. Screenshots walk through a single update, from the action taken to the weight change.
+  *Checked against:* a hand-worked linear Q-function, one SGD step at a time.
