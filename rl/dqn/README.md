@@ -2,6 +2,10 @@
 
 **What it is:** Deep Q-Network, Q-learning with a neural network in place of the Q table: the Q-network (state in, one Q-value per action out), the TD target, the semi-gradient regression loss, ε-greedy action selection, a naive online training loop on CartPole (one update per env step, batch of one), training from a replay buffer (`replay.py`), and a target network (`target.py`): a frozen copy of the Q-network that computes the TD target and is refreshed from the online network every C updates.
 
+![The live view at the end of a run: seed 2's greedy agent drops the pole in 9 steps before training and balances it for all 500 steps after 300 episodes, above every seed's learning curve](img/live.gif)
+
+*`python -m rl.dqn.run_target --target-every 100 --live` at the end of its run. Seed 2's greedy agent drops the pole in 9 steps before training; after 300 episodes it holds it for all 500 (shown at 2.5× speed). Below, each seed's return over its 300 episodes (10-episode average), seed 2 in orange.*
+
 **Checked against:** a hand-worked toy example: a linear Q with Q(s, L) = s + 2 and Q(s, R) = −s + 2, transition (0, R, 1, +1), γ = 0.9. Target 3.7, loss 1.445, one SGD step (lr 0.5) moves only b_R, 2 → 2.85, and the whole R line lifts to 3.85 / 2.85 / 1.85; from s = 0.5 the step moves two knobs, w_R → −0.45 and b_R → 3.1. Plus: zero gradient on the knobs inside the frozen target, terminal transitions give y = r, loss is the batch mean, gradients reach every QNet layer, ε-greedy action frequencies. For the target network: in the same toy example with a target copy whose b_L is 3, the label comes from the copy (y = 4.6, loss 3.38) and no gradient reaches it; the copy shares no tensors with the online network, refreshes exactly on every C-th update, and never writes back.
 
 ```bash

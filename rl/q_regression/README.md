@@ -2,6 +2,10 @@
 
 **What it is:** a supervised training loop on a fixed dataset. A small network learns to reproduce Cliff Walking's exact Q* table, the state in and four Q-values out. Behaviour cloning uses the same loop: it trains a policy to copy the actions in a logged dataset, with the state as input and the logged action as the target. It also measures what the network learned beyond its training data: hold out some states, train on the rest, and check the ones it never saw.
 
+![The live view: the network's Q-values on the Cliff Walking grid go from a random start to Q*, with the greedy arrows, the batch each update trains on, and the loss falling](img/live.gif)
+
+*`python -m rl.q_regression.run --live`: the network's Q-values on the grid, from a random start to Q* over 300 epochs. Each square is a state, split into one triangle per action, darker for a costlier action; the arrow is the greedy action and the amber squares are the batch the update trained on. It ends with the greedy action optimal in all 37 states.*
+
 **Builds on:** [Value iteration](../tabular/README.md#value-iteration) for the targets, and the Q-network and live-view server from [DQN](../dqn/README.md).
 
 **Checked against:** the exact Q* from value iteration: the loss over all 37 states, the largest |Q − Q*|, and whether the network's greedy action is optimal in every state. The tests also check that the loader serves every row exactly once per epoch, in a fresh order every epoch and the same orders for the same seed, and that the epoch loss is the mean over samples even when the last batch is short. For the split: the two sides never share a state, (row, column) inputs are normalised with the training states' statistics only, and `evaluate` measures the model without training it. For the checkpoint: it keeps a real copy of the weights, not a view that keeps changing, and the restored model scores its kept validation loss again.
