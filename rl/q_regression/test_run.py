@@ -1,4 +1,4 @@
-"""Tests for the run script's recorder: watching a run must not change it.
+"""Tests for the run script: watching a run must not change it, and a split keeps its sides apart.
 
 Covers rl/q_regression/run.py: fit, Recorder
 
@@ -10,14 +10,23 @@ import torch
 from rl.q_regression.run import fit
 
 
+def same_weights(a, b):
+    return all(torch.equal(x, y) for x, y in zip(a.state_dict().values(), b.state_dict().values()))
+
+
 def test_recording_changes_nothing():
-    _, plain, _ = fit(seed=1, epochs=3)
+    plain = fit(seed=1, epochs=3)
     steps = []
-    net, watched, _ = fit(seed=1, epochs=3, on_step=lambda *a: steps.append(a))
-    assert plain == watched
-    net_plain, _, _ = fit(seed=1, epochs=3)
-    for a, b in zip(net_plain.state_dict().values(), net.state_dict().values()):
-        assert torch.equal(a, b)
+    watched = fit(seed=1, epochs=3, on_step=lambda *a: steps.append(a))
+    assert plain.losses == watched.losses
+    assert same_weights(plain.net, watched.net)
+
+
+def test_recording_changes_nothing_with_a_split():
+    plain = fit(seed=1, epochs=3, n_val=7, kind="coords")
+    watched = fit(seed=1, epochs=3, n_val=7, kind="coords", on_step=lambda *a: None)
+    assert plain.losses == watched.losses and plain.val_losses == watched.val_losses
+    assert same_weights(plain.net, watched.net)
 
 
 def test_recorder_sees_every_update_and_every_state_once_per_epoch():
@@ -30,8 +39,17 @@ def test_recorder_sees_every_update_and_every_state_once_per_epoch():
     assert steps[-1][3].shape == (37, 4)
 
 
+def test_held_out_states_never_reach_a_batch():
+    steps = []
+    run = fit(seed=0, epochs=2, n_val=7, kind="coords", on_step=lambda e, k, b, q: steps.append((e, b)))
+    assert len(run.val_states) == 7 and len(run.val_losses) == 2
+    for epoch in (1, 2):
+        seen = [s for e, b in steps if e == epoch for s in b]
+        assert sorted(seen) == run.train_states
+
+
 def test_recorded_q_is_the_network_after_the_update():
     steps = []
-    net, _, _ = fit(seed=0, epochs=1, on_step=lambda e, k, b, q: steps.append(q))
+    run = fit(seed=0, epochs=1, on_step=lambda e, k, b, q: steps.append(q))
     with torch.no_grad():
-        torch.testing.assert_close(steps[-1], net(torch.eye(48)[:37]))
+        torch.testing.assert_close(steps[-1], run.net(torch.eye(48)[:37]))

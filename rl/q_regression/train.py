@@ -4,6 +4,7 @@
 """
 
 from torch import nn
+import torch
 
 
 def train_epoch(model, loader, optimizer, loss_fn=None):
@@ -29,6 +30,31 @@ def train_epoch(model, loader, optimizer, loss_fn=None):
 
         total_loss += loss.item() * x.size(0)  # Multiply by batch size to get total loss
         total_samples += x.size(0)
+
+    mean_loss = total_loss / total_samples if total_samples > 0 else float('nan')
+    return mean_loss
+
+def evaluate(model, loader, loss_fn=None):
+    """Evaluate the model on the dataset provided by `loader`.
+
+    loss_fn defaults to nn.MSELoss(), the mean over the batch. Returns the mean loss per sample,
+    as a Python float, over the samples the loader actually gave.
+    """
+    if loss_fn is None:
+        loss_fn = nn.MSELoss(reduction="mean")
+
+    model.eval()
+    total_loss = 0.0
+    total_samples = 0
+
+    with torch.no_grad():
+        for batch in loader:
+            x, y = batch
+            y_pred = model(x)
+            loss = loss_fn(y_pred, y)
+
+            total_loss += loss.item() * x.size(0)  # Multiply by batch size to get total loss
+            total_samples += x.size(0)
 
     mean_loss = total_loss / total_samples if total_samples > 0 else float('nan')
     return mean_loss

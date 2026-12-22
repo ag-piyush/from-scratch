@@ -55,7 +55,7 @@ canvas{display:block;width:100%}
 </div>
 
 <div class="card">
-  <p class="cap" id="gcap">Each square is split into four triangles, one per action (north, east, south, west), coloured by <span id="what">the network's Q-value</span> after the update. The arrow is its greedy action, <span style="color:var(--bad)">orange-red</span> where that action isn't optimal. Squares with an <b style="color:var(--hot)">amber outline</b> were in the batch that update trained on.</p>
+  <p class="cap" id="gcap">Each square is split into four triangles, one per action (north, east, south, west), coloured by <span id="what">the network's Q-value</span> after the update. The arrow is its greedy action, <span style="color:var(--bad)">orange-red</span> where that action isn't optimal. Squares with an <b style="color:var(--hot)">amber outline</b> were in the batch that update trained on.<span id="valcap" hidden> Squares with a dark corner tag were held out for validation: the network never trains on them.</span></p>
   <div class="wrap" id="gwrap"><canvas id="grid" aria-label="Cliff Walking grid coloured by the network's Q-values"></canvas></div>
   <div id="legend"><span id="lmin"></span><span id="ramp"></span><span id="lmax"></span></div>
   <div id="read"></div>
@@ -63,7 +63,7 @@ canvas{display:block;width:100%}
 
 <div class="row">
   <div class="card">
-    <p class="cap"><b>Batches this epoch.</b> Each state takes the colour of the batch it landed in, lightest first, and stays blank until its batch comes up. Shuffled, the pattern changes every epoch; in stored order, it's the same stripes every time.</p>
+    <p class="cap"><b>Batches this epoch.</b> Each state takes the colour of the batch it landed in, lightest first, and stays blank until its batch comes up. Shuffled, the pattern changes every epoch; in stored order, it's the same stripes every time.<span id="valcap2" hidden> Held-out states (corner tag) never land in a batch.</span></p>
     <div class="wrap" id="bwrap"><canvas id="bmap" aria-label="Which batch each state was in this epoch"></canvas></div>
     <div id="bleg"></div>
   </div>
@@ -117,12 +117,13 @@ function arrow(V,cx,cy,d,col,al,s){const[dx,dy]=d,px=-dy,py=dx;
   tri(V,[a[0]+px*w,a[1]+py*w],[b[0]+px*w,b[1]+py*w],[b[0]-px*w,b[1]-py*w],col,al);tri(V,[a[0]+px*w,a[1]+py*w],[b[0]-px*w,b[1]-py*w],[a[0]-px*w,a[1]-py*w],col,al);
   tri(V,[cx+dx*0.27*s,cy+dy*0.27*s],[b[0]+px*0.13*s,b[1]+py*0.13*s],[b[0]-px*0.13*s,b[1]-py*0.13*s],col,al)}
 const isCliff=s=>s>START&&s<GOAL;
+const tag=(V,s,col)=>{const r=Math.floor(s/COLS),c=s%COLS;tri(V,[c+0.6,r+0.03],[c+0.97,r+0.03],[c+0.97,r+0.4],col,0.92)};
 
 const G=makeGL($('grid')),B=makeGL($('bmap')),lc=$('lc'),cx=lc.getContext('2d');
-let cfg=null,qs=null,opt=null,K=1,steps=[],mse=[],epochLoss={},pos=0,playing=true,speed=2.5,view='q',done=false,last=0,dpr=1,hoverS=-1,hoverX=null;
+let cfg=null,qs=null,opt=null,K=1,steps=[],mse=[],epochLoss={},epochVal={},valSet=new Set(),trainS=[],valS=[],pos=0,playing=true,speed=2.5,view='q',done=false,last=0,dpr=1,hoverS=-1,hoverX=null;
 let C={};
 function colors(){const d=dark.matches;C={ink:rgb(cssc('--ink')),mut:rgb(cssc('--mut')),line:rgb(cssc('--line')),card:rgb(cssc('--card')),hot:hex('#e39b16'),bad:hex('#e0582b'),
-  b1:d?hex('#e2ddfc'):hex('#a093ea'),bK:d?hex('#7365d6'):hex('#2e2384'),s1:d?'#338ced':'#257de0',s2:d?'#e76624':'#f47230'};
+  b1:d?hex('#e2ddfc'):hex('#a093ea'),bK:d?hex('#7365d6'):hex('#2e2384'),s1:d?'#338ced':'#257de0',s2:d?'#e76624':'#f47230',s3:d?'#00a888':'#00b894'};
   const g=v=>`rgb(${v.map(x=>Math.round(x*255)).join(',')})`;
   $('ramp').style.background=`linear-gradient(90deg,${(view==='q'?BLUE:ORANGE).map(g).join(',')})`;
   $('what').textContent=view==='q'?"the network's Q-value":'how far its Q-value is from Q*';$('lmin').textContent=view==='q'?'Q = 0 (at the goal)':'0';$('lmax').textContent=view==='q'?`${-QMAX} or lower`:`${EMAX} or more`;
@@ -152,6 +153,7 @@ function drawGrid(st){const V=[];
     for(const s of inB){const r=Math.floor(s/COLS),c=s%COLS;frame(V,c+0.015,r+0.015,c+0.985,r+0.985,0.075,C.hot)}
     for(let s=0;s<=START;s++){const r=Math.floor(s/COLS),c=s%COLS,q=st.q[s],a=q.indexOf(Math.max(...q)),ok=opt[s].includes(a),j=QI.indexOf(a);
       arrow(V,c+0.5,r+0.5,DIR[j],C.card,0.9,1.05);arrow(V,c+0.5,r+0.5,DIR[j],ok?C.ink:C.bad,1,0.85)}}
+  for(const s of valSet)tag(V,s,C.ink);
   if(hoverS>=0){const r=Math.floor(hoverS/COLS),c=hoverS%COLS;frame(V,c,r,c+1,r+1,0.03,C.ink,0.8)}
   G.draw(V)}
 function drawBatches(st){const V=[];
@@ -159,20 +161,27 @@ function drawBatches(st){const V=[];
   if(st)for(let i=first;i<=idx;i++)steps[i].batch.forEach(s=>where[s]=steps[i].k);
   for(let s=0;s<ROWS*COLS;s++){const r=Math.floor(s/COLS),c=s%COLS;
     if(isCliff(s)||s===GOAL){quad(V,c+0.03,r+0.03,c+0.97,r+0.97,C.line,isCliff(s)?0.55:0.9);continue}
-    if(s in where)quad(V,c+0.05,r+0.05,c+0.95,r+0.95,bcol(where[s]));else frame(V,c+0.05,r+0.05,c+0.95,r+0.95,0.03,C.line)}
+    if(s in where)quad(V,c+0.05,r+0.05,c+0.95,r+0.95,bcol(where[s]));else frame(V,c+0.05,r+0.05,c+0.95,r+0.95,0.03,C.line);
+    if(valSet.has(s))tag(V,s,C.mut)}
   if(st)for(const s of st.batch){const r=Math.floor(s/COLS),c=s%COLS;frame(V,c+0.015,r+0.015,c+0.985,r+0.985,0.075,C.hot)}
   B.draw(V)}
+function stats(st,S){let worst=0,sum=0,ok=0;for(const s of S){const q=st.q[s];for(let a=0;a<4;a++){const e=Math.abs(q[a]-qs[s][a]);worst=Math.max(worst,e);sum+=e}
+    if(opt[s].includes(q.indexOf(Math.max(...q))))ok++}return{worst,mean:sum/(4*S.length),ok}}
 function readout(st,i){if(!st){$('read').textContent='';$('pos').textContent='';return}
-  let worst=0,sum=0,ok=0;for(let s=0;s<=START;s++){const q=st.q[s];for(let a=0;a<4;a++){const e=Math.abs(q[a]-qs[s][a]);worst=Math.max(worst,e);sum+=e}
-    if(opt[s].includes(q.indexOf(Math.max(...q))))ok++}
-  $('read').innerHTML=`After this update: greedy action optimal in <b>${ok} of 37</b> states · max |Q − Q*| <b>${worst.toFixed(2)}</b> · mean ${(sum/148).toFixed(3)}`;
+  const a=stats(st,trainS);
+  if(!valS.length)$('read').innerHTML=`After this update: greedy action optimal in <b>${a.ok} of ${trainS.length}</b> states · max |Q − Q*| <b>${a.worst.toFixed(2)}</b> · mean ${a.mean.toFixed(3)}`;
+  else{const b=stats(st,valS);$('read').innerHTML=`After this update. Training states: greedy optimal in <b>${a.ok} of ${trainS.length}</b> · max |Q − Q*| <b>${a.worst.toFixed(2)}</b>. Held-out states: greedy optimal in <b>${b.ok} of ${valS.length}</b> · max |Q − Q*| <b>${b.worst.toFixed(2)}</b>.`}
   $('pos').textContent=`epoch ${st.epoch} of ${cfg.epochs} · update ${st.k+1} of ${K}`}
 
 const fmtE=v=>v>=100?v.toFixed(0):v>=1?v.toFixed(2):v.toPrecision(2);
 function curve(){if(!lc.width)return;const w=lc.width,h=lc.height;cx.clearRect(0,0,w,h);
   const ink=cssc('--ink'),mut=cssc('--mut'),ln=cssc('--line'),f=dpr;
-  const N=cfg?cfg.epochs*K:1,L=44*f,R=10*f,T=34*f,Bm=24*f,i=Math.min(steps.length-1,Math.floor(pos));
-  const vals=mse.slice(0,i+1).concat(Object.values(epochLoss));
+  cx.font=(11*f)+'px system-ui,sans-serif';
+  const items=[[C.s2,valS.length?'loss after each update (training states)':'loss after each update (all 37 states)',1.5],[C.s1,'epoch loss (train_epoch)',2]].concat(valS.length?[[C.s3,'validation loss (evaluate)',2]]:[]);
+  const N=cfg?cfg.epochs*K:1,L=44*f,R=10*f,Bm=24*f,i=Math.min(steps.length-1,Math.floor(pos));
+  let lx=L,ly=12*f;const placed=[];for(const it of items){const wd=cx.measureText(it[1]).width+42*f;if(lx>L&&lx+wd>w-R){lx=L;ly+=16*f}placed.push([it,lx,ly]);lx+=wd}
+  const T=ly+22*f;
+  const vals=mse.slice(0,i+1).concat(Object.values(epochLoss),Object.values(epochVal));
   let lo=1e-2,hi=1e3;if(vals.length){lo=Math.min(lo,...vals.filter(v=>v>0));hi=Math.max(hi,...vals)}
   const d0=Math.floor(Math.log10(lo)),d1=Math.ceil(Math.log10(hi));
   const X=k=>L+k/Math.max(1,N-1)*(w-L-R),Y=v=>h-Bm-(Math.log10(Math.max(v,10**d0))-d0)/(d1-d0)*(h-Bm-T);
@@ -181,18 +190,18 @@ function curve(){if(!lc.width)return;const w=lc.width,h=lc.height;cx.clearRect(0
   if(cfg){const E=cfg.epochs,stp=[1,2,5,10,25,50,100,200,250,500,1000].find(s=>E/s<=6)||Math.ceil(E/6);
     for(let e=0;e<=E;e+=stp){const x=X(Math.max(0,e*K-1));if(x<w-R-56*f)cx.fillText(String(e),x-4*f,h-8*f)}cx.fillText('epoch',w-R-34*f,h-8*f)}
   // legend
-  cx.lineWidth=2*f;let lx=L;
-  [[C.s2,'loss on all 37 states after each update',1.5],[C.s1,'epoch loss returned by train_epoch',2]].forEach(([c,t,lw])=>{cx.strokeStyle=c;cx.lineWidth=lw*f;cx.beginPath();cx.moveTo(lx,12*f);cx.lineTo(lx+18*f,12*f);cx.stroke();
-    cx.fillStyle=ink;cx.fillText(t,lx+23*f,16*f);lx+=cx.measureText(t).width+42*f});
+  for(const[[c,t,lw],x0,y0]of placed){cx.strokeStyle=c;cx.lineWidth=lw*f;cx.beginPath();cx.moveTo(x0,y0);cx.lineTo(x0+18*f,y0);cx.stroke();cx.fillStyle=ink;cx.fillText(t,x0+23*f,y0+4*f)}
   if(i>=0){cx.strokeStyle=C.s2;cx.lineWidth=1.5*f;cx.lineJoin='round';cx.beginPath();for(let k=0;k<=i;k++){k?cx.lineTo(X(k),Y(mse[k])):cx.moveTo(X(k),Y(mse[k]))}cx.stroke();
     cx.strokeStyle=C.s1;cx.lineWidth=2*f;cx.beginPath();let on=false;const ce=steps[i].epoch;
     for(let e=1;e<=ce;e++){if(!(e in epochLoss)||(e===ce&&steps[i].k<K-1))continue;const x=X(e*K-1),y=Y(epochLoss[e]);on?cx.lineTo(x,y):cx.moveTo(x,y);on=true}cx.stroke();
+    if(valS.length){cx.strokeStyle=C.s3;cx.lineWidth=2*f;cx.beginPath();on=false;
+      for(let e=1;e<=ce;e++){if(!(e in epochVal)||(e===ce&&steps[i].k<K-1))continue;const x=X(e*K-1),y=Y(epochVal[e]);on?cx.lineTo(x,y):cx.moveTo(x,y);on=true}cx.stroke()}
     cx.strokeStyle=ink;cx.globalAlpha=0.35;cx.lineWidth=1*f;cx.beginPath();cx.moveTo(X(i),T);cx.lineTo(X(i),h-Bm);cx.stroke();cx.globalAlpha=1}
   if(hoverX!=null&&i>=0){const k=Math.max(0,Math.min(i,Math.round((hoverX*f-L)/(w-L-R)*(N-1))));
     cx.strokeStyle=mut;cx.setLineDash([3*f,3*f]);cx.beginPath();cx.moveTo(X(k),T);cx.lineTo(X(k),h-Bm);cx.stroke();cx.setLineDash([]);
     cx.fillStyle=C.s2;cx.beginPath();cx.arc(X(k),Y(mse[k]),4*f,0,7);cx.fill();
-    const st=steps[k],el=epochLoss[st.epoch],full=st.k===K-1;
-    showTip(`<b>Epoch ${st.epoch}, update ${st.k+1} of ${K}</b><br>loss on all 37 states after it: ${fmtE(mse[k])}`+(el!=null&&full?`<br>epoch ${st.epoch} loss from train_epoch: ${fmtE(el)}`:''))}}
+    const st=steps[k],el=epochLoss[st.epoch],ev=epochVal[st.epoch],full=st.k===K-1;
+    showTip(`<b>Epoch ${st.epoch}, update ${st.k+1} of ${K}</b><br>loss on the ${valS.length?'training':'37'} states after it: ${fmtE(mse[k])}`+(el!=null&&full?`<br>epoch ${st.epoch} loss from train_epoch: ${fmtE(el)}`:'')+(ev!=null&&full?`<br>validation loss after epoch ${st.epoch}: ${fmtE(ev)}`:''))}}
 function showTip(html,ev){const t=$('tip');t.innerHTML=html;t.style.display='block';if(ev||lastEv){const e=ev||lastEv;const r=t.getBoundingClientRect();let x=e.clientX+14,y=e.clientY+14;
   if(x+r.width>innerWidth-8)x=e.clientX-r.width-14;if(y+r.height>innerHeight-8)y=e.clientY-r.height-14;t.style.left=x+'px';t.style.top=y+'px'}}
 let lastEv=null;
@@ -203,7 +212,7 @@ $('grid').addEventListener('mousemove',e=>{lastEv=e;const r=$('grid').getBoundin
   const st=cur();if(c<0||c>=COLS||rw<0||rw>=ROWS||s>START||!st){hoverS=-1;$('tip').style.display='none';drawGrid(st);return}
   hoverS=s;const q=st.q[s],a=q.indexOf(Math.max(...q));
   let rows='';for(let j=0;j<4;j++){const qi=QI[j];rows+=`<tr><td>${AN[j]}${qi===a?' ←':''}</td><td>${q[qi].toFixed(2)}</td><td class="m">${qs[s][qi].toFixed(0)}</td><td>${opt[s].includes(qi)?'✓':''}</td></tr>`}
-  showTip(`<b>State ${s}</b> <span class="m">row ${rw}, column ${c}${s===START?' · S':''}</span><table><tr class="m"><td></td><td>Q</td><td>Q*</td><td>best</td></tr>${rows}</table><span class="m">${st.batch.includes(s)?'in this update\'s batch':'not in this update\'s batch'}</span>`,e);drawGrid(st)});
+  showTip(`<b>State ${s}</b> <span class="m">row ${rw}, column ${c}${s===START?' · S':''}</span><table><tr class="m"><td></td><td>Q</td><td>Q*</td><td>best</td></tr>${rows}</table><span class="m">${valSet.has(s)?'held out for validation: never trained on':st.batch.includes(s)?'in this update\'s batch':'not in this update\'s batch'}</span>`,e);drawGrid(st)});
 $('grid').addEventListener('mouseleave',()=>{hoverS=-1;$('tip').style.display='none';drawGrid(cur())});
 
 function render(){const st=cur();drawGrid(st);drawBatches(st);readout(st);curve();
@@ -227,10 +236,13 @@ colors();
 const es=new EventSource('/events');
 es.onmessage=e=>{const m=JSON.parse(e.data);
   if(m.type==='config'){cfg=m;qs=m.q_star;K=m.n_batches;opt=qs.map(q=>{const b=Math.max(...q);return q.map((v,a)=>v===b?a:-1).filter(a=>a>=0)});
-    $('st').textContent=`${m.shuffle?`Shuffled every epoch (seed ${m.seed})`:'Stored order, every epoch'} · 37 states in batches of ${m.batch_size} · Adam ${m.lr} · ${m.epochs} epochs`;colors();render()}
-  else if(m.type==='step'){steps.push(m);let s2=0;for(let s=0;s<=START;s++)for(let a=0;a<4;a++){const d=m.q[s][a]-qs[s][a];s2+=d*d}mse.push(s2/148);
+    valSet=new Set(m.val_states||[]);valS=[...valSet].sort((a,b)=>a-b);trainS=m.states.filter(s=>!valSet.has(s));
+    $('valcap').hidden=$('valcap2').hidden=!valS.length;
+    const inp=m.features==='coords'?'(row, column) inputs':'one-hot inputs';
+    $('st').textContent=`${m.shuffle?`Shuffled every epoch (seed ${m.seed})`:'Stored order, every epoch'} · ${valS.length?`${trainS.length} training states in batches of ${m.batch_size} · ${valS.length} held out for validation`:`37 states in batches of ${m.batch_size}`} · ${inp} · Adam ${m.lr} · ${m.epochs} epochs`;colors();render()}
+  else if(m.type==='step'){steps.push(m);let s2=0;for(const s of trainS)for(let a=0;a<4;a++){const d=m.q[s][a]-qs[s][a];s2+=d*d}mse.push(s2/(4*trainS.length));
     if(steps.length===1)render();else $('scrub').max=steps.length-1}
-  else if(m.type==='epoch'){epochLoss[m.epoch]=m.loss}
+  else if(m.type==='epoch'){epochLoss[m.epoch]=m.loss;if(m.val_loss!=null)epochVal[m.epoch]=m.val_loss}
   else if(m.type==='done'){done=true;$('done').textContent=m.text;es.close();render()}};
 es.onerror=()=>{if(!done)$('st').textContent='lost the connection to the training run (finished or stopped?)'};
 }

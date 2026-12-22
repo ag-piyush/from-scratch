@@ -1,11 +1,14 @@
 """Fit Cliff Walking's Q* with the DQN Q-network, one epoch at a time, and watch the batches go by.
 
-    uv run python -m rl.q_regression.run                 # 300 epochs, batches of 8, shuffled
-    uv run python -m rl.q_regression.run --live          # same, played back in your browser (WebGL)
-    uv run python -m rl.q_regression.run --live --no-shuffle    # stored order, every epoch
+    uv run python -m rl.q_regression.run                          # all 37 states, one-hot, shuffled
+    uv run python -m rl.q_regression.run --live                   # same, played back in your browser
+    uv run python -m rl.q_regression.run --live --no-shuffle      # stored order, every epoch
+    uv run python -m rl.q_regression.run --val 7                  # hold out 7 states for validation
+    uv run python -m rl.q_regression.run --val 7 --features coords   # (row, column) in, not one-hot
 
 Prints the epoch loss at a few checkpoints, then how close the network got: the largest and mean
-|Q - Q*| over the 37 states, and in how many of them the network's greedy action is an optimal one.
+|Q - Q*|, and in how many states the network's greedy action is an optimal one. With --val, the
+held-out states are reported separately, next to the validation loss after every epoch.
 
 --live serves live.html (through rl/dqn/live.py) at http://127.0.0.1:8765/ and streams every update:
 which states the batch held and the network's Q for every state afterwards. Training takes a
@@ -13,16 +16,18 @@ second or two, so the page plays the run back at its own pace, with a slider.
 """
 
 import argparse
+import dataclasses
 import math
 import pathlib
 import time
 
 import numpy as np
 import torch
+from torch.utils.data import DataLoader
 
-from rl.dqn.q_net import QNet
 import rl.q_regression.data as qd
 import rl.q_regression.train as tr
+from rl.dqn.q_net import QNet
 
 EPOCHS = 300
 BATCH_SIZE = 8
@@ -33,9 +38,9 @@ PAGE = pathlib.Path(__file__).with_name("live.html")
 class Recorder:
     """Watches a run without changing it.
 
-    Stands in for the loader, so it sees which states each batch holds (the argmax of the one-hot
-    x), and hooks the optimizer, so after every update it can read the network's Q for every
-    state. Both reads happen outside autograd and draw no random numbers.
+    Stands in for the loader, so it sees which states each batch holds (by matching each input row
+    to the inputs of all 37 states), and hooks the optimizer, so after every update it can read the
+    network's Q for every state. Both reads happen outside autograd and draw no random numbers.
     """
 
     def __init__(self, loader, net, optimizer, x_all, on_step):
@@ -50,7 +55,7 @@ class Recorder:
     def __iter__(self):
         self.k = 0
         for x, y in self.loader:
-            self.batch = x.argmax(dim=1).tolist()
+            self.batch = torch.cdist(x, self.x_all).argmin(dim=1).tolist()
             yield x, y
 
     def _after_step(self, optimizer, args, kwargs):
@@ -63,42 +68,71 @@ class Recorder:
         self.handle.remove()
 
 
-def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, on_step=None,
-        on_epoch=None):
-    """Train a fresh QNet(48, 4) on Q*. on_step(epoch, k, batch_states, q_all) after each update,
-    on_epoch(epoch, loss) after each epoch (epochs counted from 1). Returns (net, losses, q_star)."""
+@dataclasses.dataclass
+class Run:
+    net: torch.nn.Module
+    losses: list          # epoch loss from train_epoch, one per epoch
+    val_losses: list      # evaluate on the held-out states after each epoch (empty without --val)
+    q_star: np.ndarray
+    train_states: list
+    val_states: list
+    x_all: torch.Tensor   # the network's input for all 37 states, normalised like the training data
+
+
+def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, n_val=0, kind="one_hot",
+        on_step=None, on_epoch=None):
+    """Train a fresh Q-network on Q*, holding out n_val states for validation if n_val > 0.
+
+    on_step(epoch, k, batch_states, q_all) after each update; on_epoch(epoch, loss, val_loss) after
+    each epoch (epochs counted from 1; val_loss is None without a split).
+    """
     torch.manual_seed(seed)
     q_star = qd.cliff_q_star()
-    ds = qd.QStarDataset(q_star, qd.STATES)
-    loader = qd.make_loader(ds, batch_size=batch_size, shuffle=shuffle, seed=seed)
-    net = QNet(48, 4)
+    if n_val:
+        train_ds, val_ds = qd.make_split(q_star, qd.STATES, n_val, seed, kind)
+        train_states, val_states = qd.split_states(qd.STATES, n_val, seed)
+    else:
+        mean = std = None
+        if kind == "coords":  # no held-out states, so every state's statistics are training statistics
+            raw = qd.features(qd.STATES, kind)
+            mean, std = raw.mean(dim=0), raw.std(dim=0)
+        train_ds, val_ds = qd.QStarDataset(q_star, qd.STATES, kind, mean, std), None
+        train_states, val_states = list(qd.STATES), []
+
+    x_all = qd.features(qd.STATES, kind)
+    if train_ds.mean is not None:
+        x_all = (x_all - train_ds.mean) / train_ds.std
+    loader = qd.make_loader(train_ds, batch_size=batch_size, shuffle=shuffle, seed=seed)
+    val_loader = DataLoader(val_ds, batch_size=len(val_ds)) if val_ds is not None else None
+    net = QNet(x_all.shape[1], 4)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
 
     epoch = 0
     rec = None
     if on_step:
-        x_all = torch.stack([ds[i][0] for i in range(len(ds))])
         rec = Recorder(loader, net, opt, x_all, lambda k, b, q: on_step(epoch, k, b, q))
 
-    losses = []
+    losses, val_losses = [], []
     for epoch in range(1, epochs + 1):
         losses.append(tr.train_epoch(net, rec or loader, opt))
+        val = tr.evaluate(net, val_loader) if val_loader is not None else None
+        if val is not None:
+            val_losses.append(val)
         if on_epoch:
-            on_epoch(epoch, losses[-1])
+            on_epoch(epoch, losses[-1], val)
     if rec:
         rec.close()
-    return net, losses, q_star
+    return Run(net, losses, val_losses, q_star, train_states, val_states, x_all)
 
 
-def report(net, q_star):
-    """Largest and mean |Q - Q*| over the 37 states, and in how many the greedy action is optimal."""
+def report(run, states):
+    """Largest and mean |Q - Q*| over `states`, and how many of them have an optimal greedy action."""
     with torch.no_grad():
-        q = net(torch.eye(48)[qd.STATES]).numpy()
-    target = q_star[qd.STATES]
+        q = run.net(run.x_all[states]).numpy()
+    target = run.q_star[states]
     err = np.abs(q - target)
-    best = target.max(axis=1, keepdims=True)
-    greedy_ok = target[np.arange(len(qd.STATES)), q.argmax(axis=1)] == best[:, 0]
-    wrong = [s for s, ok in zip(qd.STATES, greedy_ok) if not ok]
+    greedy_ok = target[np.arange(len(states)), q.argmax(axis=1)] == target.max(axis=1)
+    wrong = [s for s, ok in zip(states, greedy_ok) if not ok]
     return err.max(), err.mean(), int(greedy_ok.sum()), wrong
 
 
@@ -109,10 +143,15 @@ def main():
     ap.add_argument("--lr", type=float, default=LR)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-shuffle", action="store_true", help="go through the states in stored order every epoch")
+    ap.add_argument("--val", type=int, default=0, help="hold out this many states for validation")
+    ap.add_argument("--features", choices=["one_hot", "coords"], default="one_hot",
+                    help="the network's input: one-hot over the 48 cells, or the (row, column) of the state")
     ap.add_argument("--live", action="store_true", help="watch the run in your browser (WebGL)")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
     shuffle = not args.no_shuffle
+    train_states, val_states = (qd.split_states(qd.STATES, args.val, args.seed) if args.val
+                                else (list(qd.STATES), []))
 
     live = None
     on_step = on_epoch = None
@@ -120,29 +159,40 @@ def main():
         from rl.dqn.live import Live
         live = Live(args.port, page=PAGE)
         live.send({"type": "config", "epochs": args.epochs, "batch_size": args.batch_size, "lr": args.lr,
-                   "seed": args.seed, "shuffle": shuffle, "states": qd.STATES,
-                   "n_batches": math.ceil(len(qd.STATES) / args.batch_size),
+                   "seed": args.seed, "shuffle": shuffle, "features": args.features, "states": qd.STATES,
+                   "val_states": val_states, "n_batches": math.ceil(len(train_states) / args.batch_size),
                    "q_star": qd.cliff_q_star()[qd.STATES].round(3).tolist()})
         live.open()
         time.sleep(1.5)
         on_step = lambda e, k, b, q: live.send({"type": "step", "epoch": e, "k": k, "batch": b,
                                                 "q": q.numpy().round(2).tolist()})
-        on_epoch = lambda e, loss: live.send({"type": "epoch", "epoch": e, "loss": loss})
+        on_epoch = lambda e, loss, val: live.send({"type": "epoch", "epoch": e, "loss": loss, "val_loss": val})
 
     t0 = time.time()
-    net, losses, q_star = fit(args.seed, args.epochs, args.batch_size, args.lr, shuffle, on_step, on_epoch)
-    marks = [e for e in (1, 10, 50, 100, 200, 300, 500, 1000) if e <= len(losses)]
+    run = fit(args.seed, args.epochs, args.batch_size, args.lr, shuffle, args.val, args.features, on_step, on_epoch)
+    marks = [e for e in (1, 10, 50, 100, 200, 300, 500, 1000) if e <= len(run.losses)]
     order = "shuffled" if shuffle else "stored order"
-    print(f"{len(losses)} epochs, batches of {args.batch_size}, {order}, Adam {args.lr} ({time.time() - t0:.1f}s)")
-    print("epoch loss:  " + "   ".join(f"{e}: {losses[e - 1]:.3g}" for e in marks))
-    worst, mean, ok, wrong = report(net, q_star)
-    print(f"|Q - Q*| over the {len(qd.STATES)} states: max {worst:.2f}, mean {mean:.3f}")
-    print(f"greedy action is optimal in {ok} of {len(qd.STATES)} states"
-          + (f"; not in {wrong}" if wrong else ""))
+    print(f"{len(run.losses)} epochs, batches of {args.batch_size}, {order}, {args.features} inputs, "
+          f"Adam {args.lr} ({time.time() - t0:.1f}s)")
+    print("epoch loss:       " + "   ".join(f"{e}: {run.losses[e - 1]:.3g}" for e in marks))
+    if run.val_states:
+        print(f"held out:         {run.val_states}")
+        print("validation loss:  " + "   ".join(f"{e}: {run.val_losses[e - 1]:.3g}" for e in marks))
+        best = int(np.argmin(run.val_losses))
+        print(f"lowest validation loss {run.val_losses[best]:.3g}, after epoch {best + 1}")
+    groups = [("training states", run.train_states)] + ([("held-out states", run.val_states)] if run.val_states else [])
+    for name, states in groups:
+        worst, mean, ok, wrong = report(run, states)
+        print(f"{name} ({len(states)}): |Q - Q*| max {worst:.2f}, mean {mean:.3f}; greedy action optimal in {ok}"
+              + (f"; not in {wrong}" if wrong else ""))
 
     if live:
-        live.send({"type": "done", "text": f"Final epoch loss {losses[-1]:.3g}. Max |Q − Q*| {worst:.2f}; "
-                                           f"greedy action optimal in {ok} of {len(qd.STATES)} states."})
+        text = f"Final epoch loss {run.losses[-1]:.3g}."
+        if run.val_states:
+            worst, _, ok, _ = report(run, run.val_states)
+            text += (f" Validation loss {run.val_losses[-1]:.3g} (lowest {min(run.val_losses):.3g}); on the held-out"
+                     f" states, max |Q − Q*| {worst:.2f} and the greedy action is optimal in {ok} of {len(run.val_states)}.")
+        live.send({"type": "done", "text": text})
         input("training done. The page stays up until you press Enter here... ")
 
 

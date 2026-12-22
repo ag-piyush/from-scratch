@@ -1,26 +1,30 @@
 # Fitting Q* with a network
 
-**What it is:** a supervised training loop on a fixed dataset. A small network learns to reproduce Cliff Walking's exact Q* table, the state in and four Q-values out. Behaviour cloning uses the same loop: it trains a policy to copy the actions in a logged dataset, with the state as input and the logged action as the target.
+**What it is:** a supervised training loop on a fixed dataset. A small network learns to reproduce Cliff Walking's exact Q* table, the state in and four Q-values out. Behaviour cloning uses the same loop: it trains a policy to copy the actions in a logged dataset, with the state as input and the logged action as the target. It also measures what the network learned beyond its training data: hold out some states, train on the rest, and check the ones it never saw.
 
 **Builds on:** [Value iteration](../tabular/README.md#value-iteration) for the targets, and the Q-network and live-view server from [DQN](../dqn/README.md).
 
-**Checked against:** the exact Q* from value iteration: the loss over all 37 states, the largest |Q − Q*|, and whether the network's greedy action is optimal in every state. The tests also check that the loader serves every row exactly once per epoch, in a fresh order every epoch and the same orders for the same seed, and that the epoch loss is the mean over samples even when the last batch is short.
+**Checked against:** the exact Q* from value iteration: the loss over all 37 states, the largest |Q − Q*|, and whether the network's greedy action is optimal in every state. The tests also check that the loader serves every row exactly once per epoch, in a fresh order every epoch and the same orders for the same seed, and that the epoch loss is the mean over samples even when the last batch is short. For the split: the two sides never share a state, (row, column) inputs are normalised with the training states' statistics only, and `evaluate` measures the model without training it.
 
 ```bash
 uv run pytest rl/q_regression                              # all tests
 uv run python -m rl.q_regression.run                       # fit Q*: 300 epochs, batches of 8, shuffled
 uv run python -m rl.q_regression.run --live                # same, watched in your browser (WebGL)
 uv run python -m rl.q_regression.run --live --no-shuffle   # stored order, every epoch
+uv run python -m rl.q_regression.run --val 7                       # hold out 7 states for validation
+uv run python -m rl.q_regression.run --val 7 --features coords     # (row, column) in, instead of one-hot
 ```
 
 **The task.**
 
-- **Input:** the state, as a one-hot vector over Cliff Walking's 48 cells.
+- **Input:** the state, as a one-hot vector over Cliff Walking's 48 cells, or as its (row, column) on the grid.
 - **Output:** four Q-values, one per action (north, south, east, west).
 - **Target:** that state's row of Q*, computed by value iteration on the grid's model. The loss is mean squared error.
 - **Dataset:** 37 rows, one per state the agent can stand in: the three rows above the cliff, plus the start. The goal and the cliff cells are left out, because nobody ever stands there.
 
 **Why Q\*.** The exact answer is known, so a broken loop can't hide: the loss should fall towards zero and the greedy arrows should match the optimal ones. It is DQN's network with the reinforcement learning taken out. DQN regresses on targets built from its own estimates, which move as it learns; here the target is fixed and exact. And 37 rows train in a couple of seconds.
+
+**Validation.** `--val n` holds out n states, picked at random from a seed, and trains on the rest. The network never sees the held-out states: they never land in a batch, and when the inputs are (row, column), the mean and standard deviation used to normalise them come from the training states alone. After every epoch, `evaluate` measures the loss on the held-out states without training on them. In behaviour cloning the unit to hold out is a whole episode rather than a single step, because consecutive steps of one episode are nearly identical and would otherwise land on both sides.
 
 **How the pieces fit.**
 
@@ -28,11 +32,22 @@ uv run python -m rl.q_regression.run --live --no-shuffle   # stored order, every
 Q* table (48×4) → QStarDataset (37 rows) → DataLoader (batches of 8, reshuffled every epoch) → train_epoch (QNet, MSE) → epoch loss
 ```
 
-- `data.py`: `cliff_q_star` builds Q* from Cliff Walking's model. `QStarDataset` turns the table into rows: `ds[i]` returns the one-hot state and its four Q* values. `make_loader` wraps the dataset in a `DataLoader` that reshuffles every epoch from a seed.
-- `train.py`: `train_epoch` makes one pass over the loader, with one optimizer update per batch, and returns the mean loss per sample.
-- `run.py`: trains a fresh Q-network for 300 epochs and reports how close it got to Q*.
+- `data.py`: `cliff_q_star` builds Q* from Cliff Walking's model. `features` turns states into inputs, one-hot or (row, column). `QStarDataset` turns the table into rows: `ds[i]` returns a state's input and its four Q* values. `make_loader` wraps the dataset in a `DataLoader` that reshuffles every epoch from a seed. `split_states` and `make_split` hold out states for validation and normalise both sides with the training statistics.
+- `train.py`: `train_epoch` makes one pass over the loader, with one optimizer update per batch, and returns the mean loss per sample. `evaluate` returns the mean loss per sample without training: evaluation mode, no gradients.
+- `run.py`: trains a fresh Q-network for 300 epochs and reports how close it got to Q*, on the training and the held-out states separately.
 
-**Watching it.** `--live` serves `live.html` through DQN's `live.py` at http://127.0.0.1:8765/ and plays the run back update by update, with a slider. The grid shows the network's Q-value for every state and action (or its error against Q*), its greedy action, and which states the current batch holds. Beside it, a second grid fills in batch by batch over each epoch, and the loss chart shows the loss on all 37 states after every update next to the epoch loss `train_epoch` returns. Recording doesn't change training: `test_run.py` checks the losses and weights are identical with and without it.
+**Watching it.** `--live` serves `live.html` through DQN's `live.py` at http://127.0.0.1:8765/ and plays the run back update by update, with a slider. The grid shows the network's Q-value for every state and action (or its error against Q*), its greedy action, and which states the current batch holds. Beside it, a second grid fills in batch by batch over each epoch, and the loss chart shows the loss on the training states after every update next to the epoch loss `train_epoch` returns. With `--val`, held-out states carry a dark corner tag, the readout reports them separately, and the chart adds the validation loss after each epoch. Recording doesn't change training: `test_run.py` checks the losses and weights are identical with and without it.
+
+**Result:** what the input does to states the network never trained on (seed 0, 7 of the 37 states held out, 300 epochs).
+
+![With one-hot input each cell is its own direction, so held-out cells get nothing from training; with (row, column) input every neuron is a bent straight line, so held-out cells lie on a curve between their neighbours](img/generalisation.png)
+
+**Why one-hot can't generalise and (row, column) can.** A first-layer neuron computes $z = w \cdot x + b$.
+
+- **One-hot**, $x = e_s$: $z = w_s + b$, a weight that belongs to state $s$ alone. Its gradient, $\partial L / \partial w_s = (\partial L / \partial z)\, x_s$, is zero unless state $s$ is in the batch, so a held-out state's weights keep their random starting values. The network memorises the 30 training states (all within 0.5), but the held-out ones are off by 24 to 79, and the validation loss stays near 800 from the first few epochs, ending at 814.
+- **(row, column)**, $x = (r, c)$: $z = w_r r + w_c c + b$. Every state goes through the same $w_r$ and $w_c$, so every training state moves the weights the held-out states use. Along a row, $z = w_c\, c + (w_r r + b)$ is a straight line in $c$. ReLU bends that line but never reverses its order, and the layers above only add and bend such lines. So the output is one connected curve of straight pieces, and a held-out state lies on it between its neighbours: off by 0.8 to 4.1, validation loss 2.5.
+
+Shared weights only help as far as nearby inputs have similar targets. Q* changes steadily with row and column almost everywhere, which is why the curve fits. Where Q* jumps, at the cliff, it can't: the largest miss, 9.4, is a training state next to the right end of the cliff. Which states are held out matters too. With `--seed 1`, state 24 is held out, the one cell above the cliff where stepping south is safe; the curve fills in its neighbours' −113 where the truth is −14, and the validation loss ends at 361.
 
 **Gotcha:** an unseeded `torch.Generator()` isn't random. It always starts from the same default seed (`torch.Generator().initial_seed()` is 67280421310721 every time), so a loader given one when no seed was asked for shuffles identically on every run. Each epoch's order still differs from the last, so nothing looks wrong until you compare two runs. For a random order, pass `generator=None` and the `DataLoader` picks its own starting point; build a generator only when there's a seed to give it. `test_loader_no_seed_is_random` catches it.
 

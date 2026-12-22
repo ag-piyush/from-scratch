@@ -1,9 +1,10 @@
-"""Tests for one training epoch over a fixed dataset, written before the implementation.
+"""Tests for one training epoch over a fixed dataset, and for measuring a model on one.
 
 Covers rl/q_regression/train.py:
-    train_epoch
+    train_epoch, evaluate
 
-    uv run pytest rl/q_regression/test_train.py
+    uv run pytest rl/q_regression/test_train.py -k train_epoch
+    uv run pytest rl/q_regression/test_train.py -k evaluate
 
 The contract
 ------------
@@ -13,6 +14,11 @@ The contract
         averages over the batch.
         Returns the epoch's mean loss per sample, as a Python float, over the samples the loader
         actually gave.
+
+    evaluate(model, loader, loss_fn=None) -> float
+        The model's mean loss per sample over `loader`, as a Python float, without training it:
+        model in evaluation mode, nothing recorded for autograd (torch.no_grad), weights and
+        gradients untouched. loss_fn defaults to nn.MSELoss(). Leaves the model in eval mode.
 """
 
 import torch
@@ -69,9 +75,11 @@ class ModeRecorder(nn.Module):
         super().__init__()
         self.lin = nn.Linear(2, 1)
         self.modes = []
+        self.grad_enabled = []
 
     def forward(self, x):
         self.modes.append(self.training)
+        self.grad_enabled.append(torch.is_grad_enabled())
         return self.lin(x)
 
 
@@ -149,3 +157,46 @@ def test_train_epoch_loss_falls_on_cliff_q_star():
     loader = qd.make_loader(ds, batch_size=8, shuffle=True, seed=0)
     losses = [tr.train_epoch(model, loader, opt) for _ in range(150)]
     assert losses[-1] < losses[0] / 20
+
+
+# ---------------------------------------------------------------- evaluate
+
+def test_evaluate_returns_python_float():
+    model, _ = frozen_linear()
+    assert type(tr.evaluate(model, DataLoader(tiny_data(), batch_size=2))) is float
+
+
+def test_evaluate_returns_mean_per_sample():
+    model, _ = frozen_linear()
+    ds = tiny_data()
+    out = tr.evaluate(model, DataLoader(ds, batch_size=2))  # batches of 2, 2, 1
+    expected = per_sample_mse(model, ds.tensors[0], ds.tensors[1]).mean().item()
+    assert abs(out - expected) < 1e-5
+
+
+def test_evaluate_uses_given_loss_fn():
+    model, _ = frozen_linear()
+    ds = tiny_data()
+    out = tr.evaluate(model, DataLoader(ds, batch_size=5), loss_fn=nn.L1Loss())
+    with torch.no_grad():
+        expected = (model(ds.tensors[0]) - ds.tensors[1]).abs().mean().item()
+    assert abs(out - expected) < 1e-5
+
+
+def test_evaluate_runs_in_eval_mode_without_autograd():
+    torch.manual_seed(0)
+    model = ModeRecorder()
+    model.train()
+    tr.evaluate(model, DataLoader(tiny_data(), batch_size=2))
+    assert model.modes and not any(model.modes)
+    assert not any(model.grad_enabled)
+    assert not model.training
+
+
+def test_evaluate_leaves_weights_and_grads_alone():
+    torch.manual_seed(0)
+    model = nn.Linear(2, 1)
+    before = [p.clone() for p in model.parameters()]
+    tr.evaluate(model, DataLoader(tiny_data(), batch_size=2))
+    for p, b in zip(model.parameters(), before):
+        assert torch.equal(p, b) and p.grad is None

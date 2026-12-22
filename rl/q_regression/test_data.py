@@ -1,11 +1,13 @@
 """Tests for Cliff Walking's Q* as a supervised dataset, written before the implementation.
 
 Covers rl/q_regression/data.py:
-    cliff_q_star, STATES, QStarDataset, make_loader
+    cliff_q_star, STATES, QStarDataset, make_loader, features, split_states, make_split
 
     uv run pytest rl/q_regression/test_data.py -k q_star
     uv run pytest rl/q_regression/test_data.py -k dataset
     uv run pytest rl/q_regression/test_data.py -k loader
+    uv run pytest rl/q_regression/test_data.py -k features
+    uv run pytest rl/q_regression/test_data.py -k split
 
 The contract
 ------------
@@ -15,15 +17,33 @@ The contract
     STATES = [0, 1, ..., 36]
         Every state the agent can stand in: the three rows above the cliff, plus S = 36.
 
-    QStarDataset(q_star, states)
+    features(states, kind="one_hot") -> float32 tensor, one row per state
+        "one_hot": (N, 48), the one-hot of each state.
+        "coords":  (N, 2), each state's (row, column) on the 4 x 12 grid; row 0 is the top row.
+        Any other kind: ValueError.
+
+    QStarDataset(q_star, states, kind="one_hot", mean=None, std=None)
         A map-style torch Dataset (subclass torch.utils.data.Dataset): one row per state in
         `states`, in that order.
             len(ds)  == len(states)
             ds[i] -> (x, y)
-                x  float32 (48,)  one-hot of states[i]
+                x  float32, features(states, kind)[i], normalised as (x - mean) / std when a
+                   mean is given (one-hot: (48,), coords: (2,))
                 y  float32 (4,)   q_star[states[i]]
+            ds.mean, ds.std   the statistics it was given (None if none)
         Build both tensors once in __init__, as copies, so a later change to q_star can't leak in;
         __getitem__ only indexes them.
+
+    split_states(states, n_val, seed) -> (train_states, val_states)
+        Holds out n_val of `states` for validation, chosen at random but the same for the same
+        seed. Both lists sorted, no state in both, and together they are all of `states`.
+        ValueError unless 0 < n_val < len(states).
+
+    make_split(q_star, states, n_val, seed, kind="one_hot") -> (train_ds, val_ds)
+        Splits with split_states, then builds a QStarDataset for each side. For "coords", both
+        are normalised with the mean and standard deviation (torch's default x.std(dim=0)) of
+        the TRAINING states' features only: the validation states must stay unseen, statistics
+        included. One-hot inputs are not normalised.
 
     make_loader(dataset, batch_size, shuffle, seed=None, drop_last=False) -> torch DataLoader
         shuffle=True: a new random order every epoch (every `for batch in loader`), and the same
@@ -35,6 +55,8 @@ The contract
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset, TensorDataset
+
+import pytest
 
 import rl.q_regression.data as qd
 
@@ -166,3 +188,98 @@ def test_loader_no_shuffle_keeps_stored_order():
     loader = qd.make_loader(ids(10), batch_size=4, shuffle=False, seed=0)
     for _ in range(2):
         assert epoch_order(loader) == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9]]
+
+
+# ---------------------------------------------------------------- features
+
+def test_features_one_hot():
+    x = qd.features([35, 36, 0])
+    assert x.dtype == torch.float32 and x.shape == (3, 48)
+    torch.testing.assert_close(x, torch.eye(48)[[35, 36, 0]])
+
+
+def test_features_coords():
+    x = qd.features([0, 11, 12, 36, 35], "coords")
+    assert x.dtype == torch.float32
+    torch.testing.assert_close(x, torch.tensor([[0.0, 0.0], [0.0, 11.0], [1.0, 0.0], [3.0, 0.0], [2.0, 11.0]]))
+
+
+def test_features_unknown_kind_raises():
+    with pytest.raises(ValueError):
+        qd.features([0], "pixels")
+
+
+def test_dataset_takes_features_and_normalises_with_given_stats():
+    q = qd.cliff_q_star()
+    plain = qd.QStarDataset(q, [36, 0], "coords")
+    torch.testing.assert_close(plain[0][0], torch.tensor([3.0, 0.0]))
+    assert plain.mean is None and plain.std is None
+    mean, std = torch.tensor([1.0, 2.0]), torch.tensor([2.0, 4.0])
+    ds = qd.QStarDataset(q, [36, 0], "coords", mean, std)
+    torch.testing.assert_close(ds[0][0], torch.tensor([1.0, -0.5]))   # ([3, 0] - [1, 2]) / [2, 4]
+    torch.testing.assert_close(ds[1][0], torch.tensor([-0.5, -0.5]))  # ([0, 0] - [1, 2]) / [2, 4]
+    torch.testing.assert_close(ds.mean, mean)
+    torch.testing.assert_close(ds[0][1], torch.tensor(q[36], dtype=torch.float32))
+
+
+# ---------------------------------------------------------------- split_states
+
+def test_split_sizes_and_cover():
+    train, val = qd.split_states(qd.STATES, 7, seed=0)
+    assert len(train) == 30 and len(val) == 7
+    assert not set(train) & set(val)
+    assert sorted(train + val) == qd.STATES
+
+
+def test_split_lists_are_sorted():
+    train, val = qd.split_states(qd.STATES, 7, seed=0)
+    assert train == sorted(train) and val == sorted(val)
+
+
+def test_split_same_seed_same_split():
+    assert qd.split_states(qd.STATES, 7, seed=5) == qd.split_states(qd.STATES, 7, seed=5)
+
+
+def test_split_different_seed_different_split():
+    assert qd.split_states(qd.STATES, 7, seed=5)[1] != qd.split_states(qd.STATES, 7, seed=6)[1]
+
+
+def test_split_is_not_just_the_last_states():
+    vals = {tuple(qd.split_states(qd.STATES, 7, seed=s)[1]) for s in range(5)}
+    assert len(vals) > 1 and (30, 31, 32, 33, 34, 35, 36) not in vals
+
+
+def test_split_rejects_bad_n_val():
+    for n_val in (0, 37):
+        with pytest.raises(ValueError):
+            qd.split_states(qd.STATES, n_val, seed=0)
+
+
+# ---------------------------------------------------------------- make_split
+
+def test_make_split_rows_follow_the_split():
+    q = qd.cliff_q_star()
+    train, val = qd.split_states(qd.STATES, 7, seed=2)
+    train_ds, val_ds = qd.make_split(q, qd.STATES, 7, seed=2)
+    assert len(train_ds) == 30 and len(val_ds) == 7
+    torch.testing.assert_close(val_ds.y, torch.tensor(q[val], dtype=torch.float32))
+    torch.testing.assert_close(train_ds.y, torch.tensor(q[train], dtype=torch.float32))
+
+
+def test_make_split_leaves_one_hot_alone():
+    train_ds, val_ds = qd.make_split(qd.cliff_q_star(), qd.STATES, 7, seed=2)
+    _, val = qd.split_states(qd.STATES, 7, seed=2)
+    torch.testing.assert_close(val_ds.x, torch.eye(48)[val])
+    assert train_ds.mean is None and val_ds.mean is None
+
+
+def test_make_split_coords_uses_training_stats_only():
+    train, val = qd.split_states(qd.STATES, 7, seed=0)
+    train_ds, val_ds = qd.make_split(qd.cliff_q_star(), qd.STATES, 7, seed=0, kind="coords")
+    raw_train, raw_val = qd.features(train, "coords"), qd.features(val, "coords")
+    mean, std = raw_train.mean(dim=0), raw_train.std(dim=0)
+    torch.testing.assert_close(train_ds.mean, mean)
+    torch.testing.assert_close(train_ds.std, std)
+    torch.testing.assert_close(val_ds.x, (raw_val - mean) / std)    # the training mean, not its own
+    torch.testing.assert_close(train_ds.x.mean(dim=0), torch.zeros(2), atol=1e-5, rtol=0)
+    torch.testing.assert_close(train_ds.x.std(dim=0), torch.ones(2))

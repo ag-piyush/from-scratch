@@ -36,12 +36,29 @@ def cliff_q_star(gamma=1.0):
     _, v, _ = value_iteration(p, R, gamma, tol=1e-9)
     return q_from_v(p, R, v, gamma)
 
+def features(states, kind="one_hot"):
+    """The network's input for each state: one row per state, float32.
+
+    "one_hot": (N, 48), the one-hot of each state.
+    "coords":  (N, 2), each state's (row, column) on the 4 x 12 grid; row 0 is the top row.
+    """
+    idx = list(states)
+    if kind == "one_hot":
+        return torch.eye(cw.N_STATES, dtype=torch.float32)[idx]
+    if kind == "coords":
+        t = torch.tensor(idx)
+        return torch.stack([t // cw.N_COLS, t % cw.N_COLS], dim=1).float()
+    raise ValueError(f"unknown kind {kind!r}")
+
 class QStarDataset(Dataset):
     """Q* as rows, one per state in `states`: the state one-hot in, its four Q* values out."""
 
-    def __init__(self, q_star, states):
+    def __init__(self, q_star, states, kind="one_hot", mean=None, std=None):
         idx = list(states)
-        self.x = torch.eye(cw.N_STATES, dtype=torch.float32)[idx]  # (len(states), 48)
+        self.mean = mean
+        self.std = std
+        self.x = features(states, kind=kind)
+        self.x = (self.x - mean) / std if mean is not None and std is not None else self.x
         self.y = torch.tensor(np.asarray(q_star)[idx], dtype=torch.float32)  # (len(states), 4)
 
     def __len__(self):
@@ -66,3 +83,32 @@ def make_loader(dataset, batch_size, shuffle, seed=None, drop_last=False):
         return DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=drop_last)
     else:
         return DataLoader(dataset, batch_size=batch_size, shuffle=False, drop_last=drop_last)
+
+def split_states(states, n_val, seed):
+    """Split `states` into train and validation sets, with `n_val` states in the validation set.
+
+    The split is random but reproducible with the same seed.
+    """
+    if 0 < n_val < len(states):
+        generator = torch.Generator()
+        generator.manual_seed(seed)
+        perm = torch.randperm(len(states), generator=generator)
+        val_states = sorted([states[i] for i in perm[:n_val]])
+        train_states = sorted([states[i] for i in perm[n_val:]])
+        return train_states, val_states
+    raise ValueError(f"n_val {n_val} must be in (0, {len(states)})")
+
+def make_split(q_star, states, n_val, seed, kind="one_hot"):
+    """Split `states` into train and validation sets, and return two QStarDatasets."""
+    train, val = split_states(states, n_val, seed)
+
+    if kind == "coords":
+        train_x = features(train, kind=kind)
+        mean = train_x.mean(dim=0)
+        std = train_x.std(dim=0)
+    else:
+        mean = None
+        std = None
+    train_dataset = QStarDataset(q_star, train, kind=kind, mean=mean, std=std)
+    val_dataset = QStarDataset(q_star, val, kind=kind, mean=mean, std=std)
+    return train_dataset, val_dataset
