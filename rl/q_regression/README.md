@@ -4,7 +4,7 @@
 
 **Builds on:** [Value iteration](../tabular/README.md#value-iteration) for the targets, and the Q-network and live-view server from [DQN](../dqn/README.md).
 
-**Checked against:** the exact Q* from value iteration: the loss over all 37 states, the largest |Q − Q*|, and whether the network's greedy action is optimal in every state. The tests also check that the loader serves every row exactly once per epoch, in a fresh order every epoch and the same orders for the same seed, and that the epoch loss is the mean over samples even when the last batch is short. For the split: the two sides never share a state, (row, column) inputs are normalised with the training states' statistics only, and `evaluate` measures the model without training it.
+**Checked against:** the exact Q* from value iteration: the loss over all 37 states, the largest |Q − Q*|, and whether the network's greedy action is optimal in every state. The tests also check that the loader serves every row exactly once per epoch, in a fresh order every epoch and the same orders for the same seed, and that the epoch loss is the mean over samples even when the last batch is short. For the split: the two sides never share a state, (row, column) inputs are normalised with the training states' statistics only, and `evaluate` measures the model without training it. For the checkpoint: it keeps a real copy of the weights, not a view that keeps changing, and the restored model scores its kept validation loss again.
 
 ```bash
 uv run pytest rl/q_regression                              # all tests

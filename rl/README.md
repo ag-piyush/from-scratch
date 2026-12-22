@@ -1,6 +1,6 @@
 # Reinforcement learning
 
-Reinforcement learning, built in the order its ideas depend on each other. It starts with small MDPs whose rules are known exactly, so values can be computed instead of learned. Then the model is taken away and the same values are learned from sampled experience. Then the Q table is swapped for a neural network.
+Reinforcement learning, built in the order its ideas depend on each other. It starts with small MDPs whose rules are known exactly, so values can be computed instead of learned. Then the model is taken away and the same values are learned from sampled experience. Then the Q table is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q*.
 
 ## Map
 
@@ -20,7 +20,12 @@ flowchart TD
   subgraph deep["rl/dqn"]
     dqn["DQN 🎥"]
   end
+  subgraph sup["rl/q_regression"]
+    qreg["Fitting Q* with a network 🎥"]
+  end
   ctrl -.->|a network in place of the Q table| dqn
+  dp -->|Q* as the targets| qreg
+  dqn -->|its Q-network and live view| qreg
 ```
 
 Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code doesn't. 🎥: something to watch in its README.
@@ -41,3 +46,5 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
   *Checked against:* hand-worked targets and a scripted episode for all three, and every grid transition against the rules.
 - **[DQN](dqn/README.md)** 🎥: Q-learning with a neural network, on CartPole, trained online, from a replay buffer, and with a target network. Trained online it learns and then collapses: one seed balanced the pole for the full 500 steps nine times, then fell back to about 60. A replay buffer lifts the last-50 average from 110 to 319, and a target network refreshed every 100 updates to 448, with every seed reaching 500; refreshed every 500, it does worse than no target network at all. Screenshots walk through a single update, from the action taken to the weight change.
   *Checked against:* a hand-worked linear Q-function, one SGD step at a time.
+- **[Fitting Q* with a network](q_regression/README.md)** 🎥: the supervised training loop behaviour cloning uses, on a target known exactly: a network learns Cliff Walking's Q* from value iteration, with a reshuffling loader, a held-out validation split, two sanity checks and a best-epoch checkpoint. With one-hot inputs the held-out states come out 24 to 79 off, because their weights never get a gradient; with (row, column) inputs they're 0.8 to 4.1 off, filled in from their neighbours.
+  *Checked against:* the exact Q* from value iteration, and tests that the loader serves every row once per epoch, the split never leaks, and a restored checkpoint scores its validation loss again.

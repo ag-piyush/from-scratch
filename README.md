@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/ag-piyush/from-scratch/actions/workflows/tests.yml/badge.svg)](https://github.com/ag-piyush/from-scratch/actions/workflows/tests.yml)
 
-Pieces of modern ML rebuilt from a blank file in PyTorch or NumPy: transformer attention and a small GPT, and reinforcement learning from tabular methods to DQN.
+Pieces of modern ML rebuilt from a blank file in PyTorch or NumPy: transformer attention and a small GPT, and reinforcement learning from tabular methods to DQN, with the supervised training loop that offline methods use.
 
 Every piece is tested against a reference: the library version it imitates, a hand-worked example, or a published figure. Pieces build on each other where they can, so the GPT runs on the attention module written here rather than PyTorch's. Each folder's README gives what the piece is, what it's checked against, one result, and one bug or surprise hit along the way.
 
@@ -16,6 +16,8 @@ flowchart TD
   subgraph rlt["Reinforcement learning"]
     dp["Planning with a known model<br/>(policy and value iteration)"] -.->|drop the model| ql["Learning from experience<br/>(TD, SARSA,<br/>Q-learning)"]
     ql -.->|a network in place of the Q table| dqn["DQN 🎥"]
+    dp -->|Q* as the targets| qreg["Fitting Q* with a network 🎥"]
+    dqn -->|its Q-network| qreg
   end
 ```
 
@@ -26,13 +28,14 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 | Track | What's inside |
 |---|---|
 | [Transformers](transformer/) | Causal multi-head attention that matches PyTorch's to rounding error, and a tiny GPT built on it that writes fake Shakespeare |
-| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥 |
+| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥, and a network fitted to Cliff Walking's exact Q* to see what carries over to states it never trained on 🎥 |
 
 ## Good first stops
 
 - [Why a freshly initialized GPT starts at loss 83 instead of 4.17](transformer/gpt/README.md)
 - [How dropping one γ made numpy return −5.9 × 10¹⁴ instead of raising an error](rl/tabular/README.md#tabular-policy-evaluation)
 - [One DQN update on CartPole, stage by stage](nnviz/README.md)
+- [Why a network with one-hot inputs gets every unseen state wrong, and (row, column) inputs don't](rl/q_regression/README.md)
 
 ## Tools
 
