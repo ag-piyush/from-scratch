@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fitting Q* · live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e13);--ink:light-dark(#0b0b10,#eef0f6);--mut:light-dark(#5d6170,#9aa0b2);--line:light-dark(#d6d8e0,#2c2f3a);--card:light-dark(#f4f5f8,#171922);--hot:#e39b16;--bad:#e0582b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:30px;margin:0 0 4px}
+#st{color:var(--mut);margin:0 0 12px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button,#play{font:inherit;font-size:14px;background:transparent;color:var(--ink);border:0;padding:5px 12px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--card);font-weight:600}
+#play{border:1px solid var(--line);border-radius:10px;min-width:84px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#scrub{flex:1;min-width:160px;accent-color:var(--hot)}
+#pos{font-size:14px;color:var(--mut);min-width:190px;font-variant-numeric:tabular-nums}
+.card{position:relative;background:var(--card);border-radius:14px;padding:12px 14px}
+.cap{font-size:14px;color:var(--mut);margin:0 0 6px}
+.cap b{color:var(--ink);font-weight:600}
+.wrap{position:relative}
+canvas{display:block;width:100%}
+.lbl{position:absolute;transform:translate(-50%,-50%);font-size:13px;color:var(--mut);pointer-events:none;white-space:nowrap}
+.lbl.s{font-weight:700;color:var(--ink);text-shadow:0 0 3px var(--card),0 0 3px var(--card)}
+#legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;font-size:13px;color:var(--mut);margin-top:8px}
+#ramp{display:inline-block;width:160px;height:10px;border-radius:3px;vertical-align:middle;margin:0 6px}
+#read{font-size:14px;margin-top:6px;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-template-columns:1fr 1.35fr;gap:14px;margin-top:14px}
+@media (max-width:760px){.row{grid-template-columns:1fr}}
+#bleg{display:flex;gap:4px;align-items:center;font-size:13px;color:var(--mut);margin-top:8px;flex-wrap:wrap}
+#bleg i{display:inline-block;width:18px;height:12px;border-radius:3px}
+#lc{height:240px}
+#tip{position:fixed;pointer-events:none;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.18);display:none;z-index:5;font-variant-numeric:tabular-nums}
+#tip table{border-collapse:collapse}#tip td{padding:1px 6px 1px 0}#tip td:not(:first-child){text-align:right}
+#tip .m{color:var(--mut)}
+#done{margin-top:10px;font-weight:600}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Fitting Q* · live</h1>
+<p id="st">waiting for the training run…</p>
+<div class="bar">
+  <button id="play" type="button">Pause</button>
+  <span class="seg" id="speed" role="group" aria-label="Playback speed"><button type="button" data-v="2.5" aria-pressed="true">1×</button><button type="button" data-v="12.5" aria-pressed="false">5×</button><button type="button" data-v="62.5" aria-pressed="false">25×</button></span>
+  <span class="seg" id="view" role="group" aria-label="What the grid shows"><button type="button" data-v="q" aria-pressed="true">Network's Q</button><button type="button" data-v="err" aria-pressed="false">Error |Q − Q*|</button></span>
+  <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Update to show">
+  <span id="pos"></span>
+</div>
+
+<div class="card">
+  <p class="cap" id="gcap">Each square is split into four triangles, one per action (north, east, south, west), coloured by <span id="what">the network's Q-value</span> after the update. The arrow is its greedy action, <span style="color:var(--bad)">orange-red</span> where that action isn't optimal. Squares with an <b style="color:var(--hot)">amber outline</b> were in the batch that update trained on.</p>
+  <div class="wrap" id="gwrap"><canvas id="grid" aria-label="Cliff Walking grid coloured by the network's Q-values"></canvas></div>
+  <div id="legend"><span id="lmin"></span><span id="ramp"></span><span id="lmax"></span></div>
+  <div id="read"></div>
+</div>
+
+<div class="row">
+  <div class="card">
+    <p class="cap"><b>Batches this epoch.</b> Each state takes the colour of the batch it landed in, lightest first, and stays blank until its batch comes up. Shuffled, the pattern changes every epoch; in stored order, it's the same stripes every time.</p>
+    <div class="wrap" id="bwrap"><canvas id="bmap" aria-label="Which batch each state was in this epoch"></canvas></div>
+    <div id="bleg"></div>
+  </div>
+  <div class="card">
+    <p class="cap"><b>Loss</b> (log scale). Hover for values.</p>
+    <canvas id="lc" aria-label="Loss per update and per epoch, log scale"></canvas>
+  </div>
+</div>
+<p id="done"></p>
+<div id="tip" role="tooltip"></div>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i);
+const cssc=v=>{const e=document.createElement('span');e.style.color=`var(${v})`;document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c};
+const rgb=s=>{const m=s.match(/[\d.]+/g).map(Number);return[m[0]/255,m[1]/255,m[2]/255]};
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+const dark=matchMedia('(prefers-color-scheme: dark)');
+const BLUE=['#cce3fd','#b6d5f8','#9dc8f7','#84b9f3','#6aabf1','#519ced','#338ced','#257de0','#2370cd','#1b64be','#1757ac','#0f4a96','#0e3d7e'].map(hex);
+const ORANGE=['#fde4d6','#fcc9ab','#f9ab7f','#f68c55','#f47230','#d65c1c','#b04812','#87370c'].map(hex);
+const QMAX=20,EMAX=10;  // colour scales clamp here: a cost of 20+ (the cliff's -113 included) is the darkest blue
+const ramp=(R,t)=>{t=Math.max(0,Math.min(1,t))*(R.length-1);const i=Math.min(R.length-2,Math.floor(t)),f=t-i;return R[i].map((v,j)=>v+(R[i+1][j]-v)*f)};
+const lerp=(a,b,t)=>a.map((v,j)=>v+(b[j]-v)*t);
+const AR=['N','E','S','W'],AN=['north','east','south','west'];
+const DIR=[[0,-1],[1,0],[0,1],[-1,0]];  // screen directions of the four actions, in the order above
+const QI=[0,2,1,3];                     // index into Q's columns (north, south, east, west) for each of them
+const ROWS=4,COLS=12,START=36,GOAL=47,VIEW=[-0.08,12.08,-0.08,4.08];
+
+function makeGL(cv){
+  const gl=cv.getContext('webgl',{antialias:true});
+  const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x};
+  const pr=gl.createProgram();
+  gl.attachShader(pr,sh(gl.VERTEX_SHADER,'attribute vec2 aP;attribute vec4 aC;uniform vec4 uV;varying vec4 vC;void main(){gl_Position=vec4(aP*uV.xy+uV.zw,0.,1.);vC=aC;}'));
+  gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,'precision mediump float;varying vec4 vC;void main(){gl_FragColor=vC;}'));
+  gl.linkProgram(pr);gl.useProgram(pr);
+  const buf=gl.createBuffer(),aP=gl.getAttribLocation(pr,'aP'),aC=gl.getAttribLocation(pr,'aC'),uV=gl.getUniformLocation(pr,'uV');
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(aP);gl.enableVertexAttribArray(aC);
+  gl.vertexAttribPointer(aP,2,gl.FLOAT,false,24,0);gl.vertexAttribPointer(aC,4,gl.FLOAT,false,24,8);
+  return{cv,draw(V){const W=cv.width,H=cv.height;if(!W)return;gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    const[x0,x1,y0,y1]=VIEW,sx=2/(x1-x0),sy=-2/(y1-y0);gl.uniform4f(uV,sx,sy,-1-x0*sx,1-y0*sy);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(V),gl.DYNAMIC_DRAW);gl.drawArrays(gl.TRIANGLES,0,V.length/6)}};
+}
+// geometry, in grid units: x = column, y = row (row 0 at the top)
+const tri=(V,a,b,c,col,al=1)=>{for(const p of[a,b,c])V.push(p[0],p[1],col[0],col[1],col[2],al)};
+const quad=(V,x0,y0,x1,y1,col,al=1)=>{tri(V,[x0,y0],[x1,y0],[x1,y1],col,al);tri(V,[x0,y0],[x1,y1],[x0,y1],col,al)};
+const frame=(V,x0,y0,x1,y1,w,col,al=1)=>{quad(V,x0,y0,x1,y0+w,col,al);quad(V,x0,y1-w,x1,y1,col,al);quad(V,x0,y0+w,x0+w,y1-w,col,al);quad(V,x1-w,y0+w,x1,y1-w,col,al)};
+const shrink=(pts,f)=>{const cx=(pts[0][0]+pts[1][0]+pts[2][0])/3,cy=(pts[0][1]+pts[1][1]+pts[2][1])/3;return pts.map(p=>[cx+(p[0]-cx)*f,cy+(p[1]-cy)*f])};
+function arrow(V,cx,cy,d,col,al,s){const[dx,dy]=d,px=-dy,py=dx;
+  const a=[cx-dx*0.2*s,cy-dy*0.2*s],b=[cx+dx*0.06*s,cy+dy*0.06*s],w=0.045*s;
+  tri(V,[a[0]+px*w,a[1]+py*w],[b[0]+px*w,b[1]+py*w],[b[0]-px*w,b[1]-py*w],col,al);tri(V,[a[0]+px*w,a[1]+py*w],[b[0]-px*w,b[1]-py*w],[a[0]-px*w,a[1]-py*w],col,al);
+  tri(V,[cx+dx*0.27*s,cy+dy*0.27*s],[b[0]+px*0.13*s,b[1]+py*0.13*s],[b[0]-px*0.13*s,b[1]-py*0.13*s],col,al)}
+const isCliff=s=>s>START&&s<GOAL;
+
+const G=makeGL($('grid')),B=makeGL($('bmap')),lc=$('lc'),cx=lc.getContext('2d');
+let cfg=null,qs=null,opt=null,K=1,steps=[],mse=[],epochLoss={},pos=0,playing=true,speed=2.5,view='q',done=false,last=0,dpr=1,hoverS=-1,hoverX=null;
+let C={};
+function colors(){const d=dark.matches;C={ink:rgb(cssc('--ink')),mut:rgb(cssc('--mut')),line:rgb(cssc('--line')),card:rgb(cssc('--card')),hot:hex('#e39b16'),bad:hex('#e0582b'),
+  b1:d?hex('#e2ddfc'):hex('#a093ea'),bK:d?hex('#7365d6'):hex('#2e2384'),s1:d?'#338ced':'#257de0',s2:d?'#e76624':'#f47230'};
+  const g=v=>`rgb(${v.map(x=>Math.round(x*255)).join(',')})`;
+  $('ramp').style.background=`linear-gradient(90deg,${(view==='q'?BLUE:ORANGE).map(g).join(',')})`;
+  $('what').textContent=view==='q'?"the network's Q-value":'how far its Q-value is from Q*';$('lmin').textContent=view==='q'?'Q = 0 (at the goal)':'0';$('lmax').textContent=view==='q'?`${-QMAX} or lower`:`${EMAX} or more`;
+  legendBatches()}
+function legendBatches(){const el=$('bleg');el.innerHTML='';if(!cfg)return;const g=v=>`rgb(${v.map(x=>Math.round(x*255)).join(',')})`;
+  if(K<=10){el.append('batch 1');for(let k=0;k<K;k++){const i=document.createElement('i');i.style.background=g(bcol(k));i.title=`batch ${k+1}`;el.append(i)}el.append(String(K))}
+  else{const i=document.createElement('i');i.style.width='120px';i.style.background=`linear-gradient(90deg,${g(C.b1)},${g(C.bK)})`;el.append('first batch ',i,` batch ${K}`)}}
+const bcol=k=>K<=1?C.b1:lerp(C.b1,C.bK,k/(K-1));
+function addLabels(wrap,withS){wrap.querySelectorAll('.lbl').forEach(e=>e.remove());const[x0,x1,y0,y1]=VIEW;
+  const put=(x,y,t,cls)=>{const e=document.createElement('div');e.className='lbl'+(cls?' '+cls:'');e.textContent=t;e.style.left=((x-x0)/(x1-x0)*100)+'%';e.style.top=((y-y0)/(y1-y0)*100)+'%';wrap.appendChild(e)};
+  put(6,3.5,'cliff');put(11.5,3.5,'G','s');if(withS)put(0.16,3.84,'S','s')}
+addLabels($('gwrap'),true);addLabels($('bwrap'),false);
+
+function size(){dpr=Math.min(2,devicePixelRatio||1);const ar=(VIEW[1]-VIEW[0])/(VIEW[3]-VIEW[2]);
+  for(const g of[G,B]){const w=g.cv.clientWidth;g.cv.style.height=(w/ar)+'px';g.cv.width=Math.round(w*dpr);g.cv.height=Math.round(w/ar*dpr)}
+  lc.width=Math.round(lc.clientWidth*dpr);lc.height=Math.round(lc.clientHeight*dpr);render()}
+new ResizeObserver(size).observe($('gwrap'));new ResizeObserver(size).observe(lc);
+
+function cur(){return steps.length?steps[Math.min(steps.length-1,Math.floor(pos))]:null}
+function drawGrid(st){const V=[];
+  for(let s=0;s<ROWS*COLS;s++){const r=Math.floor(s/COLS),c=s%COLS;
+    if(isCliff(s)||s===GOAL){quad(V,c+0.03,r+0.03,c+0.97,r+0.97,C.line,isCliff(s)?0.55:0.9);continue}
+    const g=0.03,tl=[c+g,r+g],tr=[c+1-g,r+g],br=[c+1-g,r+1-g],bl=[c+g,r+1-g],m=[c+0.5,r+0.5],T=[[tl,tr,m],[tr,br,m],[br,bl,m],[bl,tl,m]];
+    for(let j=0;j<4;j++){let col=C.line;if(st){const q=st.q[s][QI[j]];col=view==='q'?ramp(BLUE,-q/QMAX):ramp(ORANGE,Math.abs(q-qs[s][QI[j]])/EMAX)}
+      tri(V,...shrink(T[j],0.9),col)}}
+  if(st){const inB=new Set(st.batch);
+    for(const s of inB){const r=Math.floor(s/COLS),c=s%COLS;frame(V,c+0.015,r+0.015,c+0.985,r+0.985,0.075,C.hot)}
+    for(let s=0;s<=START;s++){const r=Math.floor(s/COLS),c=s%COLS,q=st.q[s],a=q.indexOf(Math.max(...q)),ok=opt[s].includes(a),j=QI.indexOf(a);
+      arrow(V,c+0.5,r+0.5,DIR[j],C.card,0.9,1.05);arrow(V,c+0.5,r+0.5,DIR[j],ok?C.ink:C.bad,1,0.85)}}
+  if(hoverS>=0){const r=Math.floor(hoverS/COLS),c=hoverS%COLS;frame(V,c,r,c+1,r+1,0.03,C.ink,0.8)}
+  G.draw(V)}
+function drawBatches(st){const V=[];
+  const idx=st?Math.min(steps.length-1,Math.floor(pos)):-1,first=st?idx-st.k:0,where={};
+  if(st)for(let i=first;i<=idx;i++)steps[i].batch.forEach(s=>where[s]=steps[i].k);
+  for(let s=0;s<ROWS*COLS;s++){const r=Math.floor(s/COLS),c=s%COLS;
+    if(isCliff(s)||s===GOAL){quad(V,c+0.03,r+0.03,c+0.97,r+0.97,C.line,isCliff(s)?0.55:0.9);continue}
+    if(s in where)quad(V,c+0.05,r+0.05,c+0.95,r+0.95,bcol(where[s]));else frame(V,c+0.05,r+0.05,c+0.95,r+0.95,0.03,C.line)}
+  if(st)for(const s of st.batch){const r=Math.floor(s/COLS),c=s%COLS;frame(V,c+0.015,r+0.015,c+0.985,r+0.985,0.075,C.hot)}
+  B.draw(V)}
+function readout(st,i){if(!st){$('read').textContent='';$('pos').textContent='';return}
+  let worst=0,sum=0,ok=0;for(let s=0;s<=START;s++){const q=st.q[s];for(let a=0;a<4;a++){const e=Math.abs(q[a]-qs[s][a]);worst=Math.max(worst,e);sum+=e}
+    if(opt[s].includes(q.indexOf(Math.max(...q))))ok++}
+  $('read').innerHTML=`After this update: greedy action optimal in <b>${ok} of 37</b> states · max |Q − Q*| <b>${worst.toFixed(2)}</b> · mean ${(sum/148).toFixed(3)}`;
+  $('pos').textContent=`epoch ${st.epoch} of ${cfg.epochs} · update ${st.k+1} of ${K}`}
+
+const fmtE=v=>v>=100?v.toFixed(0):v>=1?v.toFixed(2):v.toPrecision(2);
+function curve(){if(!lc.width)return;const w=lc.width,h=lc.height;cx.clearRect(0,0,w,h);
+  const ink=cssc('--ink'),mut=cssc('--mut'),ln=cssc('--line'),f=dpr;
+  const N=cfg?cfg.epochs*K:1,L=44*f,R=10*f,T=34*f,Bm=24*f,i=Math.min(steps.length-1,Math.floor(pos));
+  const vals=mse.slice(0,i+1).concat(Object.values(epochLoss));
+  let lo=1e-2,hi=1e3;if(vals.length){lo=Math.min(lo,...vals.filter(v=>v>0));hi=Math.max(hi,...vals)}
+  const d0=Math.floor(Math.log10(lo)),d1=Math.ceil(Math.log10(hi));
+  const X=k=>L+k/Math.max(1,N-1)*(w-L-R),Y=v=>h-Bm-(Math.log10(Math.max(v,10**d0))-d0)/(d1-d0)*(h-Bm-T);
+  cx.font=(11*f)+'px system-ui,sans-serif';cx.lineWidth=1;cx.strokeStyle=ln;cx.fillStyle=mut;
+  for(let d=d0;d<=d1;d++){const y=Y(10**d);cx.beginPath();cx.moveTo(L,y);cx.lineTo(w-R,y);cx.stroke();cx.fillText(String(10**d),4*f,y+4*f)}
+  if(cfg){const E=cfg.epochs,stp=[1,2,5,10,25,50,100,200,250,500,1000].find(s=>E/s<=6)||Math.ceil(E/6);
+    for(let e=0;e<=E;e+=stp){const x=X(Math.max(0,e*K-1));if(x<w-R-56*f)cx.fillText(String(e),x-4*f,h-8*f)}cx.fillText('epoch',w-R-34*f,h-8*f)}
+  // legend
+  cx.lineWidth=2*f;let lx=L;
+  [[C.s2,'loss on all 37 states after each update',1.5],[C.s1,'epoch loss returned by train_epoch',2]].forEach(([c,t,lw])=>{cx.strokeStyle=c;cx.lineWidth=lw*f;cx.beginPath();cx.moveTo(lx,12*f);cx.lineTo(lx+18*f,12*f);cx.stroke();
+    cx.fillStyle=ink;cx.fillText(t,lx+23*f,16*f);lx+=cx.measureText(t).width+42*f});
+  if(i>=0){cx.strokeStyle=C.s2;cx.lineWidth=1.5*f;cx.lineJoin='round';cx.beginPath();for(let k=0;k<=i;k++){k?cx.lineTo(X(k),Y(mse[k])):cx.moveTo(X(k),Y(mse[k]))}cx.stroke();
+    cx.strokeStyle=C.s1;cx.lineWidth=2*f;cx.beginPath();let on=false;const ce=steps[i].epoch;
+    for(let e=1;e<=ce;e++){if(!(e in epochLoss)||(e===ce&&steps[i].k<K-1))continue;const x=X(e*K-1),y=Y(epochLoss[e]);on?cx.lineTo(x,y):cx.moveTo(x,y);on=true}cx.stroke();
+    cx.strokeStyle=ink;cx.globalAlpha=0.35;cx.lineWidth=1*f;cx.beginPath();cx.moveTo(X(i),T);cx.lineTo(X(i),h-Bm);cx.stroke();cx.globalAlpha=1}
+  if(hoverX!=null&&i>=0){const k=Math.max(0,Math.min(i,Math.round((hoverX*f-L)/(w-L-R)*(N-1))));
+    cx.strokeStyle=mut;cx.setLineDash([3*f,3*f]);cx.beginPath();cx.moveTo(X(k),T);cx.lineTo(X(k),h-Bm);cx.stroke();cx.setLineDash([]);
+    cx.fillStyle=C.s2;cx.beginPath();cx.arc(X(k),Y(mse[k]),4*f,0,7);cx.fill();
+    const st=steps[k],el=epochLoss[st.epoch],full=st.k===K-1;
+    showTip(`<b>Epoch ${st.epoch}, update ${st.k+1} of ${K}</b><br>loss on all 37 states after it: ${fmtE(mse[k])}`+(el!=null&&full?`<br>epoch ${st.epoch} loss from train_epoch: ${fmtE(el)}`:''))}}
+function showTip(html,ev){const t=$('tip');t.innerHTML=html;t.style.display='block';if(ev||lastEv){const e=ev||lastEv;const r=t.getBoundingClientRect();let x=e.clientX+14,y=e.clientY+14;
+  if(x+r.width>innerWidth-8)x=e.clientX-r.width-14;if(y+r.height>innerHeight-8)y=e.clientY-r.height-14;t.style.left=x+'px';t.style.top=y+'px'}}
+let lastEv=null;
+lc.addEventListener('mousemove',e=>{lastEv=e;const r=lc.getBoundingClientRect();hoverX=e.clientX-r.left;curve()});
+lc.addEventListener('mouseleave',()=>{hoverX=null;$('tip').style.display='none';curve()});
+$('grid').addEventListener('mousemove',e=>{lastEv=e;const r=$('grid').getBoundingClientRect(),[x0,x1,y0,y1]=VIEW;
+  const x=x0+(e.clientX-r.left)/r.width*(x1-x0),y=y0+(e.clientY-r.top)/r.height*(y1-y0),c=Math.floor(x),rw=Math.floor(y),s=rw*COLS+c;
+  const st=cur();if(c<0||c>=COLS||rw<0||rw>=ROWS||s>START||!st){hoverS=-1;$('tip').style.display='none';drawGrid(st);return}
+  hoverS=s;const q=st.q[s],a=q.indexOf(Math.max(...q));
+  let rows='';for(let j=0;j<4;j++){const qi=QI[j];rows+=`<tr><td>${AN[j]}${qi===a?' ←':''}</td><td>${q[qi].toFixed(2)}</td><td class="m">${qs[s][qi].toFixed(0)}</td><td>${opt[s].includes(qi)?'✓':''}</td></tr>`}
+  showTip(`<b>State ${s}</b> <span class="m">row ${rw}, column ${c}${s===START?' · S':''}</span><table><tr class="m"><td></td><td>Q</td><td>Q*</td><td>best</td></tr>${rows}</table><span class="m">${st.batch.includes(s)?'in this update\'s batch':'not in this update\'s batch'}</span>`,e);drawGrid(st)});
+$('grid').addEventListener('mouseleave',()=>{hoverS=-1;$('tip').style.display='none';drawGrid(cur())});
+
+function render(){const st=cur();drawGrid(st);drawBatches(st);readout(st);curve();
+  const sc=$('scrub');sc.max=Math.max(0,steps.length-1);if(document.activeElement!==sc)sc.value=Math.floor(Math.min(pos,steps.length-1))}
+function tick(now){const dt=Math.min(0.1,(now-(last||now))/1000);last=now;
+  if(playing&&steps.length){const before=Math.floor(pos);pos=Math.min(steps.length-1,pos+dt*speed);if(Math.floor(pos)!==before)render();
+    if(pos>=steps.length-1&&done){playing=false;$('play').textContent='Replay'}}
+  requestAnimationFrame(tick)}
+requestAnimationFrame(tick);
+
+$('play').onclick=()=>{if(!playing&&pos>=steps.length-1)pos=0;playing=!playing;$('play').textContent=playing?'Pause':'Play';render()};
+$('scrub').oninput=e=>{pos=+e.target.value;render()};
+for(const id of['speed','view'])$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  $(id).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  if(id==='speed')speed=+b.dataset.v;else{view=b.dataset.v;$('grid').setAttribute('aria-label',view==='q'?"Cliff Walking grid coloured by the network's Q-values":'Cliff Walking grid coloured by the error |Q − Q*|');colors()}render()});
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.key!==' ')return;if(e.key===' '){e.preventDefault();$('play').click()}
+  else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){pos=Math.max(0,Math.min(steps.length-1,Math.floor(pos)+(e.key==='ArrowRight'?1:-1)));playing=false;$('play').textContent='Play';render()}});
+dark.addEventListener('change',()=>{colors();render()});
+colors();
+
+const es=new EventSource('/events');
+es.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.type==='config'){cfg=m;qs=m.q_star;K=m.n_batches;opt=qs.map(q=>{const b=Math.max(...q);return q.map((v,a)=>v===b?a:-1).filter(a=>a>=0)});
+    $('st').textContent=`${m.shuffle?`Shuffled every epoch (seed ${m.seed})`:'Stored order, every epoch'} · 37 states in batches of ${m.batch_size} · Adam ${m.lr} · ${m.epochs} epochs`;colors();render()}
+  else if(m.type==='step'){steps.push(m);let s2=0;for(let s=0;s<=START;s++)for(let a=0;a<4;a++){const d=m.q[s][a]-qs[s][a];s2+=d*d}mse.push(s2/148);
+    if(steps.length===1)render();else $('scrub').max=steps.length-1}
+  else if(m.type==='epoch'){epochLoss[m.epoch]=m.loss}
+  else if(m.type==='done'){done=true;$('done').textContent=m.text;es.close();render()}};
+es.onerror=()=>{if(!done)$('st').textContent='lost the connection to the training run (finished or stopped?)'};
+}
+</script>
+</body>
+</html>

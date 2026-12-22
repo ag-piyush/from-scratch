@@ -1,7 +1,8 @@
-"""A tiny local live view for training runs: serves live.html and streams events to it.
+"""A tiny local live view for training runs: serves a page and streams events to it.
 
-Standard library only. The page connects to /events (server-sent events) and draws CartPole in
-WebGL. Every event is also kept in memory, so a page opened late still gets the whole run.
+Standard library only. The page connects to /events (server-sent events) and draws the run in
+WebGL: CartPole for DQN (live.html, the default), the Q* fit for rl/q_regression (its own page).
+Every event is also kept in memory, so a page opened late still gets the whole run.
 """
 
 import http.server
@@ -15,7 +16,7 @@ HTML = pathlib.Path(__file__).with_name("live.html")
 
 
 class Live:
-    def __init__(self, port=8765):
+    def __init__(self, port=8765, page=HTML):
         self.subs, self.history, self.lock = [], [], threading.Lock()
         live = self
 
@@ -25,7 +26,7 @@ class Live:
 
             def do_GET(self):
                 if self.path == "/":
-                    body = HTML.read_bytes()
+                    body = pathlib.Path(page).read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
