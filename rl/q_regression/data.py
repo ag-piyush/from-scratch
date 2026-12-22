@@ -35,3 +35,34 @@ def cliff_q_star(gamma=1.0):
             R[s, a] = r
     _, v, _ = value_iteration(p, R, gamma, tol=1e-9)
     return q_from_v(p, R, v, gamma)
+
+class QStarDataset(Dataset):
+    """Q* as rows, one per state in `states`: the state one-hot in, its four Q* values out."""
+
+    def __init__(self, q_star, states):
+        idx = list(states)
+        self.x = torch.eye(cw.N_STATES, dtype=torch.float32)[idx]  # (len(states), 48)
+        self.y = torch.tensor(np.asarray(q_star)[idx], dtype=torch.float32)  # (len(states), 4)
+
+    def __len__(self):
+        return len(self.x)
+
+    def __getitem__(self, i):
+        return self.x[i], self.y[i]
+
+def make_loader(dataset, batch_size, shuffle, seed=None, drop_last=False):
+    """A torch DataLoader over `dataset`, with the given batch_size and shuffle.
+
+    shuffle=True: a new random order every epoch (every `for batch in loader`), and the same
+    sequence of orders for the same seed. seed=None: a different sequence on every call.
+    shuffle=False: the stored order, every epoch.
+    drop_last=True: leave out the last batch if it would be short.
+    """
+    if shuffle:
+        if seed is not None:
+            generator = torch.Generator()
+            generator.manual_seed(seed)
+            return DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=drop_last, generator=generator)
+        return DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=drop_last)
+    else:
+        return DataLoader(dataset, batch_size=batch_size, shuffle=False, drop_last=drop_last)

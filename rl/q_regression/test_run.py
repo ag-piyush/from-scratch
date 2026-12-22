@@ -1,10 +1,8 @@
 """Tests for the run script's recorder: watching a run must not change it.
 
-Covers rl/q_regression/run.py (given): fit, Recorder
+Covers rl/q_regression/run.py: fit, Recorder
 
     uv run pytest rl/q_regression/test_run.py
-
-These pass once data.py and train.py do.
 """
 
 import torch

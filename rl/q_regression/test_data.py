@@ -1,7 +1,7 @@
 """Tests for Cliff Walking's Q* as a supervised dataset, written before the implementation.
 
 Covers rl/q_regression/data.py:
-    cliff_q_star, STATES (given), QStarDataset, make_loader
+    cliff_q_star, STATES, QStarDataset, make_loader
 
     uv run pytest rl/q_regression/test_data.py -k q_star
     uv run pytest rl/q_regression/test_data.py -k dataset
@@ -49,7 +49,7 @@ def ids(n):
     return TensorDataset(torch.arange(n))
 
 
-# ---------------------------------------------------------------- the given Q*
+# ---------------------------------------------------------------- Q* from value iteration
 
 def test_q_star_shape_and_states():
     q = qd.cliff_q_star()
@@ -100,7 +100,7 @@ def test_dataset_rows_follow_states_order():
         torch.testing.assert_close(y, torch.tensor(q[s], dtype=torch.float32))
 
 
-def test_dataset_copies_q_star():
+def test_dataset_keeps_its_own_copy():
     q = qd.cliff_q_star()
     ds = qd.QStarDataset(q, qd.STATES)
     before = ds[36][1].clone()
