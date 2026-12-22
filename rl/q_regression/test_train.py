@@ -1,10 +1,11 @@
-"""Tests for one training epoch over a fixed dataset, and for measuring a model on one.
+"""Tests for training and measuring a model on a fixed dataset, and for two checks to run first.
 
 Covers rl/q_regression/train.py:
-    train_epoch, evaluate
+    train_epoch, evaluate, zero_baseline, overfit_batch
 
     uv run pytest rl/q_regression/test_train.py -k train_epoch
     uv run pytest rl/q_regression/test_train.py -k evaluate
+    uv run pytest rl/q_regression/test_train.py -k "zero_baseline or overfit"
 
 The contract
 ------------
@@ -19,6 +20,17 @@ The contract
         The model's mean loss per sample over `loader`, as a Python float, without training it:
         model in evaluation mode, nothing recorded for autograd (torch.no_grad), weights and
         gradients untouched. loss_fn defaults to nn.MSELoss(). Leaves the model in eval mode.
+
+    zero_baseline(loader, loss_fn=None) -> float
+        The mean loss per sample of always predicting 0, over `loader`, as a Python float. A freshly
+        built network's outputs start close to 0, so its starting loss should be close to this; if
+        it isn't, something is wired wrong. loss_fn defaults to nn.MSELoss().
+
+    overfit_batch(model, x, y, optimizer, steps, loss_fn=None) -> list of floats
+        `steps` updates on the one batch (x, y), model in training mode, and the loss before each
+        update, as Python floats: losses[0] is the starting loss. A working model and loop drive it
+        to almost zero, because a network this size can memorise a handful of rows; if it can't,
+        there's a bug. loss_fn defaults to nn.MSELoss().
 """
 
 import torch
@@ -200,3 +212,64 @@ def test_evaluate_leaves_weights_and_grads_alone():
     tr.evaluate(model, DataLoader(tiny_data(), batch_size=2))
     for p, b in zip(model.parameters(), before):
         assert torch.equal(p, b) and p.grad is None
+
+
+# ---------------------------------------------------------------- zero_baseline
+
+def test_zero_baseline_is_mean_loss_of_predicting_zero():
+    ds = tiny_data()
+    out = tr.zero_baseline(DataLoader(ds, batch_size=2))  # batches of 2, 2, 1
+    assert type(out) is float
+    assert abs(out - (ds.tensors[1] ** 2).mean().item()) < 1e-5  # (0 + 1 + 4 + 100 + 100) / 5 = 41
+
+
+def test_zero_baseline_uses_given_loss_fn():
+    ds = tiny_data()
+    out = tr.zero_baseline(DataLoader(ds, batch_size=2), loss_fn=nn.L1Loss())
+    assert abs(out - ds.tensors[1].abs().mean().item()) < 1e-5  # (0 + 1 + 2 + 10 + 10) / 5 = 4.6
+
+
+def test_fresh_network_starts_near_the_zero_baseline():
+    loader = DataLoader(qd.QStarDataset(qd.cliff_q_star(), qd.STATES), batch_size=37)
+    base = tr.zero_baseline(loader)
+    assert abs(base - 1031.18) < 0.01
+    for seed in range(3):
+        torch.manual_seed(seed)
+        assert abs(tr.evaluate(QNet(48, 4), loader) - base) < 0.01 * base
+
+
+# ---------------------------------------------------------------- overfit_batch
+
+def eight_rows():
+    ds = qd.QStarDataset(qd.cliff_q_star(), qd.STATES)
+    return ds.x[[0, 5, 12, 20, 24, 30, 35, 36]], ds.y[[0, 5, 12, 20, 24, 30, 35, 36]]
+
+
+def test_overfit_batch_returns_loss_before_each_update():
+    torch.manual_seed(0)
+    model = nn.Linear(48, 4)
+    x, y = eight_rows()
+    with torch.no_grad():
+        start = nn.functional.mse_loss(model(x), y).item()
+    losses = tr.overfit_batch(model, x, y, torch.optim.SGD(model.parameters(), lr=0.0), steps=5)
+    assert len(losses) == 5 and all(type(v) is float for v in losses)
+    assert all(abs(v - start) < 1e-4 for v in losses)  # lr 0: nothing moves
+
+
+def test_overfit_batch_one_update_per_step_in_training_mode():
+    torch.manual_seed(0)
+    model = ModeRecorder()
+    model.eval()
+    opt = CountingSGD(model.parameters(), lr=0.01)
+    x, y = tiny_data().tensors
+    tr.overfit_batch(model, x, y, opt, steps=7)
+    assert opt.steps == 7
+    assert len(model.modes) == 7 and all(model.modes)
+
+
+def test_overfit_batch_drives_eight_rows_to_almost_zero():
+    torch.manual_seed(0)
+    model = QNet(48, 4)
+    x, y = eight_rows()
+    losses = tr.overfit_batch(model, x, y, torch.optim.Adam(model.parameters(), lr=1e-2), steps=300)
+    assert losses[-1] < losses[0] / 1000

@@ -1,13 +1,14 @@
-"""Tests for the run script: watching a run must not change it, and a split keeps its sides apart.
+"""Tests for the run script: watching a run must not change it, a split keeps its sides apart, and
+the sanity checks report what they should.
 
-Covers rl/q_regression/run.py: fit, Recorder
+Covers rl/q_regression/run.py: fit, Recorder, check
 
     uv run pytest rl/q_regression/test_run.py
 """
 
 import torch
 
-from rl.q_regression.run import fit
+from rl.q_regression.run import check, fit
 
 
 def same_weights(a, b):
@@ -53,3 +54,17 @@ def test_recorded_q_is_the_network_after_the_update():
     run = fit(seed=0, epochs=1, on_step=lambda e, k, b, q: steps.append(q))
     with torch.no_grad():
         torch.testing.assert_close(steps[-1], run.net(torch.eye(48)[:37]))
+
+
+def test_check_passes_on_a_working_setup():
+    for kind, n_val in (("one_hot", 0), ("coords", 7)):
+        c = check(seed=0, n_val=n_val, kind=kind)
+        assert abs(c["start"] - c["zero"]) < 0.05 * c["zero"]
+        assert c["overfit_last"] < c["overfit_first"] / 1000
+
+
+def test_check_leaves_the_run_unchanged():
+    before = fit(seed=2, epochs=2)
+    check(seed=2)
+    after = fit(seed=2, epochs=2)
+    assert before.losses == after.losses

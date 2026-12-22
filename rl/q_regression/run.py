@@ -5,10 +5,14 @@
     uv run python -m rl.q_regression.run --live --no-shuffle      # stored order, every epoch
     uv run python -m rl.q_regression.run --val 7                  # hold out 7 states for validation
     uv run python -m rl.q_regression.run --val 7 --features coords   # (row, column) in, not one-hot
+    uv run python -m rl.q_regression.run --check                  # two sanity checks before training
 
 Prints the epoch loss at a few checkpoints, then how close the network got: the largest and mean
 |Q - Q*|, and in how many states the network's greedy action is an optimal one. With --val, the
 held-out states are reported separately, next to the validation loss after every epoch.
+
+--check first compares a fresh network's loss with the loss of always predicting 0 (they should be
+close), then trains a fresh network on one batch for 300 updates (its loss should reach almost 0).
 
 --live serves live.html (through rl/dqn/live.py) at http://127.0.0.1:8765/ and streams every update:
 which states the batch held and the network's Q for every state afterwards. Training takes a
@@ -79,14 +83,8 @@ class Run:
     x_all: torch.Tensor   # the network's input for all 37 states, normalised like the training data
 
 
-def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, n_val=0, kind="one_hot",
-        on_step=None, on_epoch=None):
-    """Train a fresh Q-network on Q*, holding out n_val states for validation if n_val > 0.
-
-    on_step(epoch, k, batch_states, q_all) after each update; on_epoch(epoch, loss, val_loss) after
-    each epoch (epochs counted from 1; val_loss is None without a split).
-    """
-    torch.manual_seed(seed)
+def build_data(seed=0, n_val=0, kind="one_hot"):
+    """The datasets for one run: (q_star, train_ds, val_ds or None, train_states, val_states, x_all)."""
     q_star = qd.cliff_q_star()
     if n_val:
         train_ds, val_ds = qd.make_split(q_star, qd.STATES, n_val, seed, kind)
@@ -102,6 +100,34 @@ def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, n_val
     x_all = qd.features(qd.STATES, kind)
     if train_ds.mean is not None:
         x_all = (x_all - train_ds.mean) / train_ds.std
+    return q_star, train_ds, val_ds, train_states, val_states, x_all
+
+
+def check(seed=0, n_val=0, kind="one_hot", batch_size=BATCH_SIZE, lr=LR, steps=300):
+    """The two sanity checks, on fresh networks: starting loss vs always predicting 0, and one batch overfit.
+
+    Returns {"start", "zero", "overfit_first", "overfit_last"}.
+    """
+    _, train_ds, _, _, _, x_all = build_data(seed, n_val, kind)
+    everything = DataLoader(train_ds, batch_size=len(train_ds))
+    torch.manual_seed(seed)
+    start = tr.evaluate(QNet(x_all.shape[1], 4), everything)
+    x, y = next(iter(qd.make_loader(train_ds, batch_size=batch_size, shuffle=True, seed=seed)))
+    torch.manual_seed(seed)
+    net = QNet(x_all.shape[1], 4)
+    losses = tr.overfit_batch(net, x, y, torch.optim.Adam(net.parameters(), lr=lr), steps)
+    return {"start": start, "zero": tr.zero_baseline(everything), "overfit_first": losses[0], "overfit_last": losses[-1]}
+
+
+def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, n_val=0, kind="one_hot",
+        on_step=None, on_epoch=None):
+    """Train a fresh Q-network on Q*, holding out n_val states for validation if n_val > 0.
+
+    on_step(epoch, k, batch_states, q_all) after each update; on_epoch(epoch, loss, val_loss) after
+    each epoch (epochs counted from 1; val_loss is None without a split).
+    """
+    torch.manual_seed(seed)
+    q_star, train_ds, val_ds, train_states, val_states, x_all = build_data(seed, n_val, kind)
     loader = qd.make_loader(train_ds, batch_size=batch_size, shuffle=shuffle, seed=seed)
     val_loader = DataLoader(val_ds, batch_size=len(val_ds)) if val_ds is not None else None
     net = QNet(x_all.shape[1], 4)
@@ -146,12 +172,19 @@ def main():
     ap.add_argument("--val", type=int, default=0, help="hold out this many states for validation")
     ap.add_argument("--features", choices=["one_hot", "coords"], default="one_hot",
                     help="the network's input: one-hot over the 48 cells, or the (row, column) of the state")
+    ap.add_argument("--check", action="store_true", help="run the two sanity checks before training")
     ap.add_argument("--live", action="store_true", help="watch the run in your browser (WebGL)")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
     shuffle = not args.no_shuffle
     train_states, val_states = (qd.split_states(qd.STATES, args.val, args.seed) if args.val
                                 else (list(qd.STATES), []))
+
+    if args.check:
+        c = check(args.seed, args.val, args.features, args.batch_size, args.lr)
+        print(f"check: starting loss {c['start']:.1f}; always predicting 0 gives {c['zero']:.1f} (should be close)")
+        print(f"check: one batch of {args.batch_size}, 300 updates: loss {c['overfit_first']:.3g} -> "
+              f"{c['overfit_last']:.3g} (should be near 0)")
 
     live = None
     on_step = on_epoch = None
