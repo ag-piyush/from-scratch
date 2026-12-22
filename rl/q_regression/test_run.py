@@ -1,5 +1,5 @@
 """Tests for the run script: watching a run must not change it, a split keeps its sides apart, and
-the sanity checks report what they should.
+the sanity checks report what they should, and keep_best ends on the best epoch's weights.
 
 Covers rl/q_regression/run.py: fit, Recorder, check
 
@@ -7,6 +7,8 @@ Covers rl/q_regression/run.py: fit, Recorder, check
 """
 
 import torch
+
+import pytest
 
 from rl.q_regression.run import check, fit
 
@@ -68,3 +70,16 @@ def test_check_leaves_the_run_unchanged():
     check(seed=2)
     after = fit(seed=2, epochs=2)
     assert before.losses == after.losses
+
+
+def test_keep_best_ends_on_the_lowest_validation_loss():
+    run = fit(seed=1, epochs=150, n_val=7, kind="coords", keep_best=True)
+    lowest = min(range(len(run.val_losses)), key=run.val_losses.__getitem__)
+    assert run.best_epoch == lowest + 1 and run.best_val == run.val_losses[lowest]
+    assert abs(run.restored_val - run.best_val) < 1e-6
+    assert run.best_epoch < 150 and run.val_losses[-1] > run.best_val
+
+
+def test_keep_best_needs_a_split():
+    with pytest.raises(ValueError):
+        fit(seed=0, epochs=1, keep_best=True)

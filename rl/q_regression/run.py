@@ -6,6 +6,8 @@
     uv run python -m rl.q_regression.run --val 7                  # hold out 7 states for validation
     uv run python -m rl.q_regression.run --val 7 --features coords   # (row, column) in, not one-hot
     uv run python -m rl.q_regression.run --check                  # two sanity checks before training
+    uv run python -m rl.q_regression.run --val 7 --features coords --seed 1 --keep-best
+                                                                  # end on the best epoch's weights
 
 Prints the epoch loss at a few checkpoints, then how close the network got: the largest and mean
 |Q - Q*|, and in how many states the network's greedy action is an optimal one. With --val, the
@@ -13,6 +15,9 @@ held-out states are reported separately, next to the validation loss after every
 
 --check first compares a fresh network's loss with the loss of always predicting 0 (they should be
 close), then trains a fresh network on one batch for 300 updates (its loss should reach almost 0).
+
+--keep-best (needs --val) keeps a copy of the weights from the epoch with the lowest validation loss
+and puts them back at the end, then evaluates again to confirm the same validation loss.
 
 --live serves live.html (through rl/dqn/live.py) at http://127.0.0.1:8765/ and streams every update:
 which states the batch held and the network's Q for every state afterwards. Training takes a
@@ -81,6 +86,9 @@ class Run:
     train_states: list
     val_states: list
     x_all: torch.Tensor   # the network's input for all 37 states, normalised like the training data
+    best_epoch: int = None     # with keep_best: the epoch whose weights the run ends with
+    best_val: float = None     # ...its validation loss
+    restored_val: float = None  # ...and the validation loss measured again after restoring them
 
 
 def build_data(seed=0, n_val=0, kind="one_hot"):
@@ -120,12 +128,15 @@ def check(seed=0, n_val=0, kind="one_hot", batch_size=BATCH_SIZE, lr=LR, steps=3
 
 
 def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, n_val=0, kind="one_hot",
-        on_step=None, on_epoch=None):
+        on_step=None, on_epoch=None, keep_best=False):
     """Train a fresh Q-network on Q*, holding out n_val states for validation if n_val > 0.
 
     on_step(epoch, k, batch_states, q_all) after each update; on_epoch(epoch, loss, val_loss) after
-    each epoch (epochs counted from 1; val_loss is None without a split).
+    each epoch (epochs counted from 1; val_loss is None without a split). keep_best (needs n_val > 0)
+    ends the run on the weights from the epoch with the lowest validation loss.
     """
+    if keep_best and not n_val:
+        raise ValueError("keep_best needs a validation split (n_val > 0)")
     torch.manual_seed(seed)
     q_star, train_ds, val_ds, train_states, val_states, x_all = build_data(seed, n_val, kind)
     loader = qd.make_loader(train_ds, batch_size=batch_size, shuffle=shuffle, seed=seed)
@@ -138,17 +149,28 @@ def fit(seed=0, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, shuffle=True, n_val
     if on_step:
         rec = Recorder(loader, net, opt, x_all, lambda k, b, q: on_step(epoch, k, b, q))
 
+    best = None
+    if keep_best:
+        from rl.q_regression.checkpoint import BestCheckpoint
+        best = BestCheckpoint()
+
     losses, val_losses = [], []
     for epoch in range(1, epochs + 1):
         losses.append(tr.train_epoch(net, rec or loader, opt))
         val = tr.evaluate(net, val_loader) if val_loader is not None else None
         if val is not None:
             val_losses.append(val)
+            if best:
+                best.update(net, val, epoch)
         if on_epoch:
             on_epoch(epoch, losses[-1], val)
     if rec:
         rec.close()
-    return Run(net, losses, val_losses, q_star, train_states, val_states, x_all)
+    run = Run(net, losses, val_losses, q_star, train_states, val_states, x_all)
+    if best:
+        best.restore(net)
+        run.best_epoch, run.best_val, run.restored_val = best.epoch, best.best_val, tr.evaluate(net, val_loader)
+    return run
 
 
 def report(run, states):
@@ -173,6 +195,8 @@ def main():
     ap.add_argument("--features", choices=["one_hot", "coords"], default="one_hot",
                     help="the network's input: one-hot over the 48 cells, or the (row, column) of the state")
     ap.add_argument("--check", action="store_true", help="run the two sanity checks before training")
+    ap.add_argument("--keep-best", action="store_true",
+                    help="end on the weights from the epoch with the lowest validation loss (needs --val)")
     ap.add_argument("--live", action="store_true", help="watch the run in your browser (WebGL)")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
@@ -202,7 +226,10 @@ def main():
         on_epoch = lambda e, loss, val: live.send({"type": "epoch", "epoch": e, "loss": loss, "val_loss": val})
 
     t0 = time.time()
-    run = fit(args.seed, args.epochs, args.batch_size, args.lr, shuffle, args.val, args.features, on_step, on_epoch)
+    if args.keep_best and not args.val:
+        ap.error("--keep-best needs --val")
+    run = fit(args.seed, args.epochs, args.batch_size, args.lr, shuffle, args.val, args.features, on_step, on_epoch,
+              keep_best=args.keep_best)
     marks = [e for e in (1, 10, 50, 100, 200, 300, 500, 1000) if e <= len(run.losses)]
     order = "shuffled" if shuffle else "stored order"
     print(f"{len(run.losses)} epochs, batches of {args.batch_size}, {order}, {args.features} inputs, "
@@ -213,6 +240,9 @@ def main():
         print("validation loss:  " + "   ".join(f"{e}: {run.val_losses[e - 1]:.3g}" for e in marks))
         best = int(np.argmin(run.val_losses))
         print(f"lowest validation loss {run.val_losses[best]:.3g}, after epoch {best + 1}")
+    if run.best_epoch:
+        print(f"kept the weights from epoch {run.best_epoch} (validation loss {run.best_val:.4g}); "
+              f"evaluated again after restoring them: {run.restored_val:.4g}. The numbers below are for these weights.")
     groups = [("training states", run.train_states)] + ([("held-out states", run.val_states)] if run.val_states else [])
     for name, states in groups:
         worst, mean, ok, wrong = report(run, states)

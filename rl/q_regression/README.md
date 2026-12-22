@@ -14,6 +14,7 @@ uv run python -m rl.q_regression.run --live --no-shuffle   # stored order, every
 uv run python -m rl.q_regression.run --val 7                       # hold out 7 states for validation
 uv run python -m rl.q_regression.run --val 7 --features coords     # (row, column) in, instead of one-hot
 uv run python -m rl.q_regression.run --check                       # two sanity checks before training
+uv run python -m rl.q_regression.run --val 7 --features coords --seed 1 --keep-best   # end on the best epoch
 ```
 
 **The task.**
@@ -29,6 +30,8 @@ uv run python -m rl.q_regression.run --check                       # two sanity 
 
 **Before a run.** `--check` runs two quick checks that catch a broken setup before any time goes into training. First, a freshly built network outputs values close to 0, so its starting loss should be close to the loss of always predicting 0, which is the mean of Q*² (1031 here); it starts at 1032. Second, a network this size can memorise one batch of 8 states, so 300 updates on that batch alone should drive its loss to almost zero (880 → 0.06). If either check fails, the problem is in the code, not in the data or the settings.
 
+**Keeping the best epoch.** The validation loss doesn't have to keep falling. With `--val 7 --features coords --seed 1` it's lowest at epoch 70 (152) and ends at 361, because the network goes on fitting the training states in ways that hurt the held-out ones. `--keep-best` keeps a copy of the weights each time the validation loss reaches a new low, and puts the best copy back at the end. Evaluating again after restoring gives the same 152.2, which confirms the copy was a real copy: `model.state_dict()` hands back the model's own tensors, so storing it without cloning would quietly return the last epoch's weights instead. Two things to keep in mind. The kept weights are the best guess for unseen states, not the best fit to the training states: at epoch 70 the training states are still off by up to 55. And their validation loss is a little optimistic, because the same 7 states that measure it also picked the epoch. An honest number for the kept weights needs a third set of states, measured only once, at the end.
+
 **How the pieces fit.**
 
 ```
@@ -37,6 +40,7 @@ Q* table (48×4) → QStarDataset (37 rows) → DataLoader (batches of 8, reshuf
 
 - `data.py`: `cliff_q_star` builds Q* from Cliff Walking's model. `features` turns states into inputs, one-hot or (row, column). `QStarDataset` turns the table into rows: `ds[i]` returns a state's input and its four Q* values. `make_loader` wraps the dataset in a `DataLoader` that reshuffles every epoch from a seed. `split_states` and `make_split` hold out states for validation and normalise both sides with the training statistics.
 - `train.py`: `train_epoch` makes one pass over the loader, with one optimizer update per batch, and returns the mean loss per sample. `evaluate` returns the mean loss per sample without training: evaluation mode, no gradients. `zero_baseline` and `overfit_batch` are the two checks.
+- `checkpoint.py`: `BestCheckpoint` keeps a copy of the weights whenever the validation loss reaches a new low, puts it back into a model, and saves it to disk with its epoch and validation loss.
 - `run.py`: trains a fresh Q-network for 300 epochs and reports how close it got to Q*, on the training and the held-out states separately.
 
 **Watching it.** `--live` serves `live.html` through DQN's `live.py` at http://127.0.0.1:8765/ and plays the run back update by update, with a slider. The grid shows the network's Q-value for every state and action (or its error against Q*), its greedy action, and which states the current batch holds. Beside it, a second grid fills in batch by batch over each epoch, and the loss chart shows the loss on the training states after every update next to the epoch loss `train_epoch` returns. With `--val`, held-out states carry a dark corner tag, the readout reports them separately, and the chart adds the validation loss after each epoch. Recording doesn't change training: `test_run.py` checks the losses and weights are identical with and without it.
