@@ -2,7 +2,7 @@
 
 Reinforcement learning is learning by trial and error. An agent sits in an environment (a grid to walk across, a pole to balance), takes actions, and gets rewards. Nobody tells it the right action; it has to work out which actions pay off in the long run. The central quantity is a value: how much reward a state, or an action taken in a state, leads to from there on. Q-values are the values of state-action pairs.
 
-This folder builds the subject in the order its ideas depend on each other. It starts with small MDPs (Markov decision processes: a set of states and actions, with known probabilities of where each action leads and what it pays) whose rules are known exactly, so values can be computed instead of learned. Then the rules are taken away and the same values are learned from sampled experience. Then the Q table, one number per state and action, is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q* (the optimal Q-values).
+This folder builds the subject in the order its ideas depend on each other. It starts with small MDPs (Markov decision processes: a set of states and actions, with known probabilities of where each action leads and what it pays) whose rules are known exactly, so values can be computed instead of learned. Then the rules are taken away and the same values are learned from sampled experience. Then the Q table, one number per state and action, is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q* (the optimal Q-values). Behaviour cloning then uses that loop to copy the DQN agent from recordings of it playing.
 
 ## Map
 
@@ -27,9 +27,14 @@ flowchart TD
   subgraph sup["rl/q_regression"]
     qreg["Fitting Q* with a network 🎥"]
   end
+  subgraph imit["rl/behaviour_cloning"]
+    bc["Behaviour cloning 🎥"]
+  end
   ctrl -.->|a network in place of the Q table| dqn
   dp -->|Q* as the targets| qreg
   dqn -->|its Q-network and live view| qreg
+  dqn -->|the expert and its live view| bc
+  qreg -->|its training loop| bc
 ```
 
 Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code doesn't. 🎥: something to watch in its README.
@@ -52,3 +57,5 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
   *Checked against:* a hand-worked linear Q-function, one SGD step at a time.
 - **[Fitting Q* with a network](q_regression/README.md)** 🎥: the supervised training loop behaviour cloning uses, on a target known exactly: a network learns Cliff Walking's Q* from value iteration, with a reshuffling loader, a held-out validation split, two sanity checks and a best-epoch checkpoint. With one-hot inputs the held-out states come out 24 to 79 off, because their weights never get a gradient; with (row, column) inputs they're 0.8 to 4.1 off, filled in from their neighbours.
   *Checked against:* the exact Q* from value iteration, and tests that the loader serves every row once per epoch, the split never leaks, and a restored checkpoint scores its validation loss again.
+- **[Behaviour cloning](behaviour_cloning/README.md)** 🎥: a network learns to balance the pole by copying the DQN agent from recordings of it playing, with no reward. The copies pick the expert's action 86% of the time on episodes they never saw, yet last 383 steps on average where the expert lasts 500, mostly by drifting off the track; two copies with the same accuracy differ by 41 steps. The live view plays a copy next to the expert and marks every step where the expert would have chosen differently.
+  *Checked against:* a scripted environment that pins down what gets recorded, `F.cross_entropy`, and the expert's own return as the ceiling.
