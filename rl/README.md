@@ -1,8 +1,12 @@
 # Reinforcement learning
 
-Reinforcement learning, built in the order its ideas depend on each other. It starts with small MDPs whose rules are known exactly, so values can be computed instead of learned. Then the model is taken away and the same values are learned from sampled experience. Then the Q table is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q*.
+Reinforcement learning is learning by trial and error. An agent sits in an environment (a grid to walk across, a pole to balance), takes actions, and gets rewards. Nobody tells it the right action; it has to work out which actions pay off in the long run. The central quantity is a value: how much reward a state, or an action taken in a state, leads to from there on. Q-values are the values of state-action pairs.
+
+This folder builds the subject in the order its ideas depend on each other. It starts with small MDPs (Markov decision processes: a set of states and actions, with known probabilities of where each action leads and what it pays) whose rules are known exactly, so values can be computed instead of learned. Then the rules are taken away and the same values are learned from sampled experience. Then the Q table, one number per state and action, is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q* (the optimal Q-values).
 
 ## Map
+
+Read the map top to bottom: each box is a component, and the arrows show what it takes from the ones above it.
 
 ```mermaid
 flowchart TD

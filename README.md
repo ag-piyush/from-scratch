@@ -2,11 +2,15 @@
 
 [![tests](https://github.com/ag-piyush/from-scratch/actions/workflows/tests.yml/badge.svg)](https://github.com/ag-piyush/from-scratch/actions/workflows/tests.yml)
 
-Pieces of modern ML rebuilt from a blank file in PyTorch or NumPy: transformer attention and a small GPT, and reinforcement learning from tabular methods to DQN, with the supervised training loop that offline methods use.
+This repo rebuilds pieces of modern machine learning by hand, starting each one from a blank file in PyTorch or NumPy instead of calling the library that already does it. Writing a piece yourself is the quickest way to find out what it really does and where it breaks.
 
-Every piece is tested against a reference: the library version it imitates, a hand-worked example, or a published figure. Pieces build on each other where they can, so the GPT runs on the attention module written here rather than PyTorch's. Each folder's README gives what the piece is, what it's checked against, one result, and one bug or surprise hit along the way.
+There are two tracks. **Transformers**: attention, the layer that lets models like GPT relate each word to the words before it, and a small GPT built on it that writes fake Shakespeare. **Reinforcement learning**: programs that learn by trial and error which action to take, from tiny grid worlds solved exactly up to a neural network that learns to balance a pole, plus the supervised training loop that offline methods use.
+
+Every piece is tested against a reference: the library version it imitates, a hand-worked example, or a published figure. Pieces build on each other where they can, so the GPT runs on the attention module written here rather than PyTorch's. Each folder's README opens with a plain-English explanation of what the piece is, then how it works, how to run it, what happened when it ran (including one bug or surprise hit along the way), and how it's checked.
 
 ## Map
+
+The map shows how the pieces depend on each other. Read it top to bottom: the basics first, then what's built on them.
 
 ```mermaid
 flowchart TD

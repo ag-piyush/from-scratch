@@ -1,14 +1,18 @@
 # nnviz
 
-**What it is:** a viewer for one training step of a small network. Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them) and draws them on one screen you can step through. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`).
+When a network trains, one step is a lot happening at once: numbers flow forward through the layers, a gradient flows back, and every weight moves a little. Printing tensors doesn't show how those fit together. nnviz is a viewer for exactly one training step of a small network, drawn on one screen you can step through stage by stage.
+
+Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file, and DQN on CartPole uses it to show a single update from the action taken to the weight change.
 
 ![nnviz stepping through one training step of online DQN on CartPole: Act, Env step, Target, Loss, Backprop, Update](docs/viewer.gif)
 
 *One recorded step of online DQN on CartPole (seed 0, env step 20,000), stage by stage. Blue: activations. Orange: gradients. Dashed: ReLU units that are off.*
 
-**Tested:** every number on the screen is checked against plain PyTorch on the same model (activations, one sample's gradients, weight changes), and tracing never changes training: `uv run pytest nnviz`.
+## The idea
 
-**Try it:**
+A viewer for one training step of a small network. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`). You call the tracer inside your own training loop; it records the stages to a JSONL file, and the viewer draws them.
+
+## Try it
 
 ```bash
 uv run python -m nnviz.demo                     # a small MLP regression, writes runs/nnviz_demo.jsonl
@@ -45,6 +49,14 @@ for step in range(n_steps):
 - `update` must come after `optimizer.step()`. With an input, it also shows the output on that input before and after the step.
 - The viewer re-reads the file every 3 seconds, so you can leave it open while training runs.
 
-**Limits:** MLPs only. Hidden layers show their first 8 units (change it with `units=`). The trace stores only the drawn units, plus per-layer norms computed on the full matrices.
+## Limits
 
-**Gotcha:** the gradient training uses is the batch mean, but the screen follows one sample. Reading `.grad` after `loss.backward()` would show the batch's gradient on that sample's activations, a mix of two things. So `backward()` runs its own pass for the one sample.
+MLPs only. Hidden layers show their first 8 units (change it with `units=`). The trace stores only the drawn units, plus per-layer norms computed on the full matrices.
+
+### Gotcha
+
+The gradient training uses is the batch mean, but the screen follows one sample. Reading `.grad` after `loss.backward()` would show the batch's gradient on that sample's activations, a mix of two things. So `backward()` runs its own pass for the one sample.
+
+## How it's checked
+
+Every number on the screen is checked against plain PyTorch on the same model (activations, one sample's gradients, weight changes), and tracing never changes training: `uv run pytest nnviz`.
