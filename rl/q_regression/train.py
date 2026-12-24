@@ -34,6 +34,15 @@ def train_epoch(model, loader, optimizer, loss_fn=None):
     mean_loss = total_loss / total_samples if total_samples > 0 else float('nan')
     return mean_loss
 
+def train_epochs(model, loader, optimizer, epochs, loss_fn=None):
+    """Train the model for `epochs` passes over `loader`, returning each epoch's mean loss per sample
+    as a list of Python floats."""
+    losses = []
+    for _ in range(epochs):
+        epoch_loss = train_epoch(model, loader, optimizer, loss_fn)
+        losses.append(epoch_loss)
+    return losses
+
 def evaluate(model, loader, loss_fn=None):
     """Evaluate the model on the dataset provided by `loader`.
 

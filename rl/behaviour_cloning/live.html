@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Behaviour cloning · live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e13);--ink:light-dark(#0b0b10,#eef0f6);--mut:light-dark(#5d6170,#9aa0b2);--line:light-dark(#d6d8e0,#2c2f3a);--card:light-dark(#f4f5f8,#171922);--hot:#e39b16;--bad:#e0582b;--cart:#6d5fd6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:30px;margin:0 0 4px}
+#st{color:var(--mut);margin:0 0 12px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button,#play{font:inherit;font-size:14px;background:transparent;color:var(--ink);border:0;padding:5px 12px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--card);font-weight:600}
+#play{border:1px solid var(--line);border-radius:10px;min-width:84px}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#scrub{flex:1;min-width:160px;accent-color:var(--hot)}
+#pos{font-size:14px;color:var(--mut);min-width:120px;font-variant-numeric:tabular-nums}
+.lane{position:relative;background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:10px}
+.lane canvas{display:block;width:100%}
+.lab{position:absolute;left:14px;top:10px;font-weight:600}
+.lab small{display:block;font-weight:400;color:var(--mut);font-variant-numeric:tabular-nums}
+.side{position:absolute;right:14px;top:10px;font-size:13px;color:var(--mut);text-align:right;font-variant-numeric:tabular-nums}
+.card{background:var(--card);border-radius:14px;padding:12px 14px}
+.cap{font-size:14px;color:var(--mut);margin:0 0 6px}
+.cap b{color:var(--ink);font-weight:600}
+#tl{display:block;width:100%;height:46px;cursor:pointer}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+@media (max-width:760px){.row{grid-template-columns:1fr}}
+.row canvas{display:block;width:100%;height:220px}
+.key{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+#done{margin-top:10px;font-weight:600}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Behaviour cloning · live</h1>
+<p id="st">waiting for the training run…</p>
+<div class="bar">
+  <button id="play" type="button">Pause</button>
+  <span class="seg" id="speed" role="group" aria-label="Playback speed"><button type="button" data-v="50" aria-pressed="true">1×</button><button type="button" data-v="150" aria-pressed="false">3×</button><button type="button" data-v="500" aria-pressed="false">10×</button></span>
+  <span class="seg" id="seeds" role="group" aria-label="Which copy to play"></span>
+  <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Step to show">
+  <span id="pos"></span>
+</div>
+
+<div class="lane"><canvas id="cpE" aria-label="CartPole played by the expert"></canvas><div class="lab" id="labE"></div><div class="side" id="sideE"></div></div>
+<div class="lane"><canvas id="cpC" aria-label="CartPole played by the copy, from the same start"></canvas><div class="lab" id="labC"></div><div class="side" id="sideC"></div></div>
+
+<div class="card">
+  <p class="cap"><b>Where the copy and the expert disagree.</b> One cell per step of the copy's episode. At every step the expert is asked what it would do in the copy's state; <span class="key" style="background:var(--bad)"></span>tall cells are steps where its answer differs from the action the copy played. The copy's action is always the one played. In the copy's lane, such a step shows the copy's push as an <span style="color:var(--bad)">orange-red arrow</span> and the expert's choice as an <span style="color:var(--hot)">amber</span> one. Click to jump to a step.</p>
+  <canvas id="tl" tabindex="0" aria-label="Steps where the copy's action differs from the expert's, along the episode"></canvas>
+</div>
+
+<div class="row">
+  <div class="card">
+    <p class="cap"><b>Loss</b>: cross-entropy over all training rows, after each epoch. <span id="lcap"></span></p>
+    <canvas id="lc" aria-label="Training loss after each epoch, one line per seed"></canvas>
+  </div>
+  <div class="card">
+    <p class="cap"><b>Accuracy</b> after each epoch: held-out episodes solid, training rows dashed; grey dashed line, always picking the expert's most common action. <span id="acap"></span></p>
+    <canvas id="ac" aria-label="Accuracy after each epoch, one line per seed"></canvas>
+  </div>
+</div>
+<p id="done"></p>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i);
+const cssc=v=>{const e=document.createElement('span');e.style.color=`var(${v})`;document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c};
+const LIM=0.2095,XL=2.4,XMIN=-2.7,XMAX=2.7,YMIN=-0.35,YMAX=1.45;
+const col=h=>[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];
+const C={pole:col('#e39b16'),bad:col('#e0582b'),cart:col('#6d5fd6'),wheel:col('#3a3d48'),track:col('#8a8f9e')};
+
+// one WebGL CartPole lane per canvas
+function lane(cv){
+  const gl=cv.getContext('webgl',{antialias:true});
+  const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x};
+  const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,'attribute vec2 aP;uniform vec4 uV;void main(){gl_Position=vec4(aP*uV.xy+uV.zw,0.,1.);}'));
+  gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,'precision mediump float;uniform vec4 uC;void main(){gl_FragColor=uC;}'));gl.linkProgram(pr);gl.useProgram(pr);
+  const buf=gl.createBuffer(),aP=gl.getAttribLocation(pr,'aP'),uV=gl.getUniformLocation(pr,'uV'),uC=gl.getUniformLocation(pr,'uC');
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(aP);gl.vertexAttribPointer(aP,2,gl.FLOAT,false,0,0);
+  const tris=(v,c,a=1)=>{gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.DYNAMIC_DRAW);gl.uniform4f(uC,c[0],c[1],c[2],a);gl.drawArrays(gl.TRIANGLES,0,v.length/2)};
+  const box=(x0,y0,w,h,a=0)=>{const c=Math.cos(a),s=Math.sin(a),p=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]].map(([x,y])=>[x0+x*c-y*s,y0+x*s+y*c]);return[...p[0],...p[1],...p[2],...p[0],...p[2],...p[3]]};
+  const disc=(x,y,r)=>{const v=[];for(let i=0;i<16;i++){const a=i/16*6.2832,b=(i+1)/16*6.2832;v.push(x,y,x+r*Math.cos(a),y+r*Math.sin(a),x+r*Math.cos(b),y+r*Math.sin(b))}return v};
+  const seg=(x1,y1,x2,y2,w)=>{const dx=x2-x1,dy=y2-y1;return box((x1+x2)/2,(y1+y2)/2,Math.hypot(dx,dy),w,Math.atan2(dy,dx))};
+  const arrow=(x,d,c,a)=>{const bx=x+d*0.3;tris([bx,0.1,bx,0.22,bx+d*0.12,0.16],c,a)};
+  let W=0,H=0;
+  return{
+    size(dpr){const w=cv.clientWidth;cv.style.height=(w/4)+'px';W=Math.round(w*dpr);H=Math.round(w/4*dpr);cv.width=W;cv.height=H},
+    draw(ep,i){if(!W)return;gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      const sx=2/(XMAX-XMIN),sy=2/(YMAX-YMIN);gl.uniform4f(uV,sx,sy,-1-XMIN*sx,-1-YMIN*sy);
+      tris(box(0,0,2*XL,0.015),C.track,.8);tris(box(-XL,0.1,0.025,0.22),C.bad,.8);tris(box(XL,0.1,0.025,0.22),C.bad,.8);
+      if(!ep)return;
+      const ob=ep.obs,n=ob.length;i=Math.min(n-1,i);const o=ob[i],x=o[0],th=o[2],py=0.27,L=1;
+      tris([...seg(x,py,x+Math.sin(LIM)*1.05,py+Math.cos(LIM)*1.05,0.008),...seg(x,py,x-Math.sin(LIM)*1.05,py+Math.cos(LIM)*1.05,0.008)],C.track,.45);
+      for(let j=Math.max(0,i-14);j<i;j++){const q=ob[j];tris(disc(q[0]+Math.sin(q[2])*L,py+Math.cos(q[2])*L,0.03),C.pole,0.06+0.25*(j-i+14)/14)}
+      const bad=Math.abs(th)>LIM||Math.abs(x)>XL;
+      tris(box(x,0.16,0.5,0.24),C.cart);tris([...disc(x-0.16,0.045,0.05),...disc(x+0.16,0.045,0.05)],C.wheel);
+      tris(seg(x,py,x+Math.sin(th)*L,py+Math.cos(th)*L,0.06),bad?C.bad:C.pole);tris(disc(x,py,0.04),C.wheel);
+      if(i<n-1){const a=ep.actions[i],d=a?1:-1,e=ep.expert?ep.expert[i]:a;
+        if(e!==a){arrow(x,-d,C.pole,.9);arrow(x,d,C.bad,1)}else arrow(x,d,C.cart,.9)}}}
+}
+const LE=lane($('cpE')),LC=lane($('cpC'));
+const tl=$('tl'),tx=tl.getContext('2d'),lc=$('lc'),lx=lc.getContext('2d'),ac=$('ac'),ax=ac.getContext('2d');
+let dpr=1;
+function size(){dpr=Math.min(2,devicePixelRatio||1);LE.size(dpr);LC.size(dpr);
+  for(const c of [tl,lc,ac]){c.width=Math.round(c.clientWidth*dpr);c.height=Math.round(c.clientHeight*dpr)}charts();draw()}
+new ResizeObserver(size).observe($('cpE'));
+
+let cfg=null,expertEp=null,shown=null,picked=false,k=0,last=0,speed=50,playing=true;
+const replays={},epochs={};
+const why=ep=>{const o=ep.obs[ep.obs.length-1];return Math.abs(o[2])>LIM?'pole fell':Math.abs(o[0])>XL?'cart left the track':'held to 500'};
+const len=()=>Math.max(expertEp?expertEp.obs.length:1,shown?shown.obs.length:1);
+function laneText(ep,i){const n=ep.obs.length,steps=n-1;return i>=steps?`return ${steps} · ${why(ep)}`:`step ${i} of ${steps}`}
+function draw(){
+  const i=Math.floor(k);
+  LE.draw(expertEp,i);LC.draw(shown,i);
+  if(expertEp){$('labE').innerHTML=`<span style="color:var(--hot)">Expert</span> · its own episode<small>${laneText(expertEp,i)}</small>`;
+    $('sideE').textContent=cfg?`start: seed ${cfg.eval_seed}`:''}
+  if(shown){const n=shown.actions.length,upto=Math.min(i,n),dis=shown.expert.slice(0,upto).filter((e,j)=>e!==shown.actions[j]).length;
+    $('labC').innerHTML=`<span style="color:var(--cart)">Copy</span> · trained with seed ${shown.seed}, same start<small>${laneText(shown,i)}</small><small>held-out accuracy ${(100*shown.val_acc).toFixed(1)}% · mean return ${shown.mean_return.toFixed(1)} over ${cfg?cfg.eval:''} episodes</small>`;
+    $('sideC').textContent=`expert disagrees at ${dis} of ${upto} steps${upto?` (${(100*dis/upto).toFixed(1)}%)`:''}`}
+  else{$('labC').innerHTML='<span style="color:var(--cart)">Copy</span><small>training…</small>';$('sideC').textContent=''}
+  $('scrub').max=len()-1;$('scrub').value=i;$('pos').textContent=`step ${i}`;timeline(i)}
+function timeline(i){if(!tl.width)return;const w=tl.width,h=tl.height;tx.clearRect(0,0,w,h);
+  if(!shown){tx.fillStyle=cssc('--mut');tx.font=(12*dpr)+'px system-ui,sans-serif';tx.fillText('waiting for the first copy…',6*dpr,h/2+4*dpr);return}
+  const n=shown.actions.length,N=Math.max(n,expertEp?expertEp.actions.length:n),cw=w/N,bad=cssc('--bad'),ln=cssc('--line');
+  tx.fillStyle=ln;tx.fillRect(0,h-6*dpr,n*cw,6*dpr);
+  tx.fillStyle=bad;for(let j=0;j<n;j++)if(shown.expert[j]!==shown.actions[j])tx.fillRect(j*cw,4*dpr,Math.max(1,cw),h-10*dpr);
+  tx.fillStyle=cssc('--ink');tx.fillRect(Math.min(i,N-1)*cw,0,Math.max(1.5*dpr,cw),h)}
+function line(cx,pts,X,Y,color,w,dash){cx.strokeStyle=color;cx.lineWidth=w*dpr;cx.setLineDash(dash?[5*dpr,4*dpr]:[]);cx.beginPath();pts.forEach((v,j)=>j?cx.lineTo(X(j+1),Y(v)):cx.moveTo(X(j+1),Y(v)));cx.stroke();cx.setLineDash([])}
+function axes(cx,c,ticks,Y,fmt,L,R,B){const mut=cssc('--mut'),ln=cssc('--line'),w=c.width,h=c.height;cx.font=(11*dpr)+'px system-ui,sans-serif';cx.fillStyle=mut;cx.strokeStyle=ln;cx.lineWidth=1;
+  ticks.forEach(v=>{cx.beginPath();cx.moveTo(L,Y(v));cx.lineTo(w-R,Y(v));cx.stroke();cx.fillText(fmt(v),4*dpr,Y(v)+4*dpr)});cx.fillText('epoch',w-R-34*dpr,h-5*dpr)}
+function charts(){if(!lc.width)return;
+  const E=cfg?cfg.epochs:50,sel=shown?String(shown.seed):null,seeds=Object.keys(epochs);
+  const hi=s=>s===sel||(!sel&&s===seeds[seeds.length-1]);
+  for(const [c,cx] of [[lc,lx],[ac,ax]]){cx.clearRect(0,0,c.width,c.height)}
+  const L=40*dpr,R=8*dpr,B=22*dpr,T=10*dpr,X=c=>e=>L+(e-1)/Math.max(1,E-1)*(c.width-L-R);
+  // loss
+  let top=0.1;seeds.forEach(s=>epochs[s].forEach(r=>top=Math.max(top,r.loss)));top=Math.ceil(top*10)/10;
+  const YL=v=>lc.height-B-v/top*(lc.height-B-T);
+  axes(lx,lc,[0,top/2,top],YL,v=>v.toFixed(2),L,R,B);
+  seeds.forEach(s=>{if(!hi(s))line(lx,epochs[s].map(r=>r.loss),X(lc),YL,'rgba(109,95,214,.4)',1.2)});
+  seeds.forEach(s=>{if(hi(s))line(lx,epochs[s].map(r=>r.loss),X(lc),YL,'#e0582b',2.2)});
+  // accuracy
+  let lo=cfg?Math.min(cfg.floor,1)-0.05:0.4;seeds.forEach(s=>epochs[s].forEach(r=>lo=Math.min(lo,r.val_acc-0.02,r.train_acc-0.02)));lo=Math.max(0,Math.floor(lo*10)/10);
+  const YA=v=>ac.height-B-(v-lo)/(1-lo)*(ac.height-B-T),tk=[];for(let v=lo;v<=1.0001;v+=0.1)tk.push(Math.round(v*10)/10);
+  axes(ax,ac,tk,YA,v=>v.toFixed(1),L,R,B);
+  if(cfg){ax.strokeStyle=cssc('--mut');ax.setLineDash([3*dpr,3*dpr]);ax.beginPath();ax.moveTo(L,YA(cfg.floor));ax.lineTo(ac.width-R,YA(cfg.floor));ax.stroke();ax.setLineDash([])}
+  seeds.forEach(s=>{if(!hi(s)){line(ax,epochs[s].map(r=>r.val_acc),X(ac),YA,'rgba(109,95,214,.4)',1.2);line(ax,epochs[s].map(r=>r.train_acc),X(ac),YA,'rgba(109,95,214,.3)',1,true)}});
+  seeds.forEach(s=>{if(hi(s)){line(ax,epochs[s].map(r=>r.val_acc),X(ac),YA,'#e0582b',2.2);line(ax,epochs[s].map(r=>r.train_acc),X(ac),YA,'#e0582b',1.4,true)}});
+  const s=seeds.find(hi);if(s&&epochs[s].length){const r=epochs[s][epochs[s].length-1];
+    $('lcap').textContent=`Seed ${s}, epoch ${r.epoch}: ${r.loss.toFixed(3)}.`;
+    $('acap').textContent=`Seed ${s}, epoch ${r.epoch}: held-out ${(100*r.val_acc).toFixed(1)}%, training ${(100*r.train_acc).toFixed(1)}%.`}}
+function show(seed,byUser){shown=replays[seed];if(byUser)picked=true;k=0;playing=true;$('play').textContent='Pause';
+  document.querySelectorAll('#seeds button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===String(seed)));charts();draw()}
+function tick(now){const dt=Math.min(0.1,(now-(last||now))/1000);last=now;
+  if(playing&&(expertEp||shown)){const n=len()-1;if(k<n)k=Math.min(n,k+dt*speed);else{playing=false;$('play').textContent='Replay'}draw()}
+  requestAnimationFrame(tick)}
+requestAnimationFrame(tick);
+$('play').onclick=()=>{if(!playing&&Math.floor(k)>=len()-1)k=0;playing=!playing;$('play').textContent=playing?'Pause':'Play';draw()};
+$('speed').onclick=e=>{const b=e.target.closest('button');if(!b)return;speed=+b.dataset.v;document.querySelectorAll('#speed button').forEach(x=>x.setAttribute('aria-pressed',x===b))};
+$('scrub').oninput=e=>{k=+e.target.value;playing=false;$('play').textContent='Play';draw()};
+const seek=e=>{const r=tl.getBoundingClientRect(),N=len()-1;k=Math.max(0,Math.min(N,Math.round((e.clientX-r.left)/r.width*N)));playing=false;$('play').textContent='Play';draw()};
+tl.onclick=seek;
+tl.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){k=Math.max(0,Math.min(len()-1,Math.floor(k)+(e.key==='ArrowRight'?1:-1)));playing=false;$('play').textContent='Play';draw();e.preventDefault()}};
+
+const es=new EventSource('/events');
+es.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.type==='config'){cfg=m;expertEp=m.expert;k=0;
+    $('st').textContent=`copying the expert from ${m.demos} episode${m.demos>1?'s':''} (${m.n_train} rows); ${m.val} more held out (${m.n_val} rows)`;charts();draw()}
+  else if(m.type==='epoch'){(epochs[m.seed]||(epochs[m.seed]=[])).push(m);
+    $('st').textContent=`training · seed ${m.seed + 1} of ${cfg?cfg.seeds:'?'} · epoch ${m.epoch} of ${cfg?cfg.epochs:'?'} · held-out accuracy ${(100*m.val_acc).toFixed(1)}%`;charts()}
+  else if(m.type==='replay'){replays[m.seed]=m;const b=document.createElement('button');b.type='button';b.dataset.v=m.seed;b.textContent='seed '+m.seed;
+    b.setAttribute('aria-pressed','false');b.onclick=()=>show(m.seed,true);$('seeds').appendChild(b);if(!picked)show(m.seed,false)}
+  else if(m.type==='done'){$('st').textContent='training finished';$('done').textContent=m.text;es.close()}};
+es.onerror=()=>{if(!$('done').textContent)$('st').textContent='lost the connection to the training run (finished or stopped?)'};
+}
+</script>
+</body>
+</html>
