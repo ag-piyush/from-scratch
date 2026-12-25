@@ -7,6 +7,7 @@ docstring.
     uv run pytest rl/behaviour_cloning/test_bc.py -k split
     uv run pytest rl/behaviour_cloning/test_bc.py -k accuracy
     uv run pytest rl/behaviour_cloning/test_bc.py -k train_bc
+    uv run pytest rl/behaviour_cloning/test_bc.py -k relabel
 """
 
 from typing import NamedTuple
@@ -110,3 +111,11 @@ def train_bc(net, demos, epochs, batch_size, optimizer, seed):
     loader = qd.make_loader(dataset, batch_size=batch_size, shuffle=True, seed=seed)
     loss_fn = nn.CrossEntropyLoss(reduction="mean")
     return tr.train_epochs(net, loader, optimizer, epochs, loss_fn)
+
+
+def relabel(net, demos):
+    """The same rows as demos, with each action replaced by the network's action with the highest output
+    for that observation. Returns, obs and episode are carried over unchanged."""
+    with torch.no_grad():
+        actions = net(demos.obs).argmax(dim=1)
+    return demos._replace(actions=actions)

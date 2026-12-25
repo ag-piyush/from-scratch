@@ -4,7 +4,7 @@ Behaviour cloning teaches a network to act by copying an expert, the way you mig
 
 Here the expert is the DQN agent from [rl/dqn](../dqn/README.md), which taught itself to balance a pole on a moving cart (CartPole). The copy never plays while it learns; it only studies recordings of the expert. Then it's tested two ways: does it pick the action the expert would have picked, and can it keep the pole up when it plays on its own?
 
-Those two tests can disagree, and that's what this folder is about. Picking the expert's action is measured on situations the expert got itself into. Playing alone puts the copy in situations it got itself into, and a copy that chooses a little differently can drift somewhere the expert never went, where it has no recording to go on.
+Those two tests can disagree, and that's what this folder is about. Picking the expert's action is measured on situations the expert got itself into. Playing alone puts the copy in situations it got itself into, and a copy that chooses a little differently can drift somewhere the expert never went, where it has no recording to go on. [Measuring the drift](distribution-shift.md) shows where and when that happens.
 
 ![The live view: from the same start, the expert holds the pole for all 500 steps while the copy trained with seed 2 drifts left and runs off the track at step 342; the strip below marks every step where the expert would have pushed the other way](img/live.gif)
 
@@ -79,7 +79,7 @@ saved expert → rollout → Demos → split_episodes → train_bc (cross-entrop
 **The files.**
 
 - `expert.py` trains the DQN with a target network refreshed every 100 updates, keeps the first seed whose greedy policy averages at least 475 over 20 episodes it never trained on, and saves it. `load` reads it back, frozen.
-- `bc.py` holds the five pieces above. `Demos` is the recording: observations, actions, episode numbers and each episode's return.
+- `bc.py` holds the five pieces above, plus `relabel`, which [Measuring the drift](distribution-shift.md) uses. `Demos` is the recording: observations, actions, episode numbers and each episode's return.
 - `run.py` records the expert, trains a fresh copy per seed with `clone`, and prints each copy's accuracy and return next to the expert's. `playback` plays one episode with the copy and asks the expert, at every step, what it would have done. `--live` sends both to `live.html`, served through DQN's `live.py`.
 
 ## How it's checked

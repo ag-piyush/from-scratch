@@ -2,13 +2,14 @@
 training a copy, and scoring the copy.
 
 Covers rl/behaviour_cloning/bc.py:
-    Demos, greedy, rollout, split_episodes, accuracy, train_bc
+    Demos, greedy, rollout, split_episodes, accuracy, train_bc, relabel
 
     uv run pytest rl/behaviour_cloning/test_bc.py -k greedy
     uv run pytest rl/behaviour_cloning/test_bc.py -k rollout
     uv run pytest rl/behaviour_cloning/test_bc.py -k split
     uv run pytest rl/behaviour_cloning/test_bc.py -k accuracy
     uv run pytest rl/behaviour_cloning/test_bc.py -k train_bc
+    uv run pytest rl/behaviour_cloning/test_bc.py -k relabel
 
 The contract
 ------------
@@ -51,6 +52,13 @@ The contract
         seed), with one optimizer update per batch on the cross-entropy between the network's
         outputs, one logit per action, and the action taken. Returns each epoch's mean loss per
         sample, as Python floats.
+
+    relabel(net, demos) -> Demos
+        The same rows with new labels: a new Demos whose obs, episode and returns are demos', and
+        whose actions are, for each row, the action with the network's highest output on that
+        row's observation (int64). Leaves demos unchanged and records nothing for autograd. With
+        the expert as net and the copy's own episodes as demos, it asks the expert what it would
+        have done at every step the copy actually played.
 """
 
 import gymnasium as gym
@@ -423,3 +431,49 @@ def test_train_bc_copies_a_simple_rule():
                 optimizer=torch.optim.Adam(net.parameters(), lr=1e-2), seed=0)
     fresh = toy_demos(1000, seed=2)
     assert bc.accuracy(net, fresh.obs, fresh.actions) > 0.95
+
+
+# ---------------------------------------------------------------- relabel
+
+def labelled_demos():
+    """Four rows whose recorded actions are all 0; linear_net's argmax on them is 0, 1, 1, 0."""
+    obs = torch.tensor([[2.0, 1.0, 0, 0], [0.0, 1.0, 0, 0], [-3.0, -1.0, 0, 0], [5.0, 4.0, 0, 0]])
+    return bc.Demos(obs, torch.zeros(4, dtype=torch.int64), torch.tensor([0, 0, 1, 1]), [7.0, 2.5])
+
+
+def test_relabel_puts_the_networks_choice_in_actions():
+    out = bc.relabel(linear_net(), labelled_demos())
+    assert isinstance(out, bc.Demos)
+    assert out.actions.dtype == torch.int64
+    assert out.actions.tolist() == [0, 1, 1, 0]
+
+
+def test_relabel_keeps_obs_episode_and_returns():
+    d = labelled_demos()
+    out = bc.relabel(linear_net(), d)
+    assert torch.equal(out.obs, d.obs)
+    assert torch.equal(out.episode, d.episode)
+    assert out.returns == d.returns
+
+
+def test_relabel_leaves_the_input_unchanged():
+    d = labelled_demos()
+    bc.relabel(linear_net(), d)
+    assert d.actions.tolist() == [0, 0, 0, 0]
+
+
+def test_relabel_records_nothing_for_autograd():
+    probe = Probe(linear_net())
+    bc.relabel(probe, labelled_demos())
+    assert probe.grad_on and not any(probe.grad_on)
+    assert all(p.grad is None for p in probe.parameters())
+
+
+def test_relabel_with_the_policy_that_played_gives_back_its_actions():
+    """Record a network's own CartPole episodes, then ask the same network: it never changes its mind."""
+    torch.manual_seed(0)
+    net = QNet(4, 2)
+    env = gym.make("CartPole-v1")
+    d = bc.rollout(env, bc.greedy(net), n_episodes=3, seed=5)
+    env.close()
+    assert torch.equal(bc.relabel(net, d).actions, d.actions)
