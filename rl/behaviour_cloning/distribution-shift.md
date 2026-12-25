@@ -36,6 +36,45 @@ uv run python -m rl.behaviour_cloning.run_shift           # the same copies as r
 uv run python -m rl.behaviour_cloning.run_shift --demos 1 # copies of a single episode
 ```
 
+## What happened
+
+On the expert's own held-out episodes, the expert would have pushed the other way on 13.9% of steps. On the copies' own episodes it would have on 37.4%, between 2.1 and 3.1 times as often for every copy (13.9% ± 0.7% against 37.4% ± 0.8%, mean ± 1 standard error over five copies). These are the same expert and the same five copies as in [Behaviour cloning](README.md#what-happened); the numbers are in `results/shift_run.json`.
+
+| Copy (seed) | Disagreement on the expert's held-out steps | Disagreement on the copy's own steps | Mean return | Episodes that reach 500 |
+|---|---|---|---|---|
+| 0 | 12.4% | 37.7% | 434.8 | 9 of 20 |
+| 1 | 16.5% | 35.0% | 345.6 | 0 of 20 |
+| 2 | 12.4% | 38.3% | 393.8 | 3 of 20 |
+| 3 | 14.6% | 36.1% | 341.0 | 0 of 20 |
+| 4 | 13.6% | 40.0% | 398.0 | 8 of 20 |
+
+The shift is real, but it doesn't look like the copies wandering off and then guessing at random. Three things show it.
+
+**Disagreement doesn't climb toward the failure.** In the 80 episodes that failed, it's already about twice the expert-state rate early on, rises to about 40% over the last 200 steps, and stays there. The 20 episodes that lasted all 500 steps disagree as much or more over their last 200 steps.
+
+| Steps left in the episode | Episodes that failed | Episodes that reached 500 |
+|---|---|---|
+| 0–9 | 37.0% of 800 steps | 46.5% of 200 steps |
+| 10–24 | 47.4% of 1,200 | 46.3% of 300 |
+| 25–49 | 39.5% of 2,000 | 44.8% of 500 |
+| 50–99 | 40.0% of 4,000 | 48.3% of 1,000 |
+| 100–199 | 43.0% of 8,000 | 48.4% of 2,000 |
+| 200–499 | 29.5% of 12,264 | 35.6% of 6,000 |
+
+**Most of the gap is close to the recordings.** The copies do go where the expert's recordings never went: 3.5% of their steps are more than 2 standard deviations from every training row, and none of the expert's held-out steps are. But within 1 standard deviation, where nearly all steps of both kinds fall, the expert disagrees with the copy on 37.1% of the copy's steps and 14.0% of its own. Distance to the nearest training row, with all four features weighed alike, misses most of what makes the copy's situations different.
+
+| Distance to the nearest training row | Expert's held-out steps | Copy's own steps |
+|---|---|---|
+| under 1 standard deviation | 14.0% of 12,325 | 37.1% of 35,376 |
+| 1 to 2 | 6.3% of 175 | 45.3% of 1,538 |
+| 2 or more | none | 38.4% of 1,350 |
+
+**Disagreeing more doesn't mean playing worse.** The two copies that disagree least on their own steps, 1 and 3, are the two that play worst, and copy 4, which disagrees most, is one of the best. With five copies that's only a hint, but it points the same way as the 500-step episodes.
+
+### Gotcha
+
+A disagreement isn't a mistake. In many CartPole states both pushes are fine: with the pole upright and the cart near the middle, either push can be corrected on the next step. There the expert's two Q-values are nearly equal, so which one it picks is close to a coin flip, and the copy picking the other one costs nothing. Those steps still count as disagreements. That's how a copy that balances for all 500 steps can disagree with the expert on almost half its late steps. Counting disagreements shows that the copy's situations differ from the expert's, but it can't tell a harmful push from a harmless one. Weighing each disagreement by how much worse the copy's push is in the expert's eyes, the gap between the expert's two Q-values, would separate them.
+
 ## Watching it
 
 The live view in [Behaviour cloning](README.md#watching-it) already shows this for one episode per copy: as the copy plays, the expert is asked at every step what it would have done, and a strip marks each step where the answers differ. `run_shift.py` does the same over every evaluation episode and every copy, and counts.
