@@ -4,7 +4,7 @@ Behaviour cloning teaches a network to act by copying an expert, the way you mig
 
 Here the expert is the DQN agent from [rl/dqn](../dqn/README.md), which taught itself to balance a pole on a moving cart (CartPole). The copy never plays while it learns; it only studies recordings of the expert. Then it's tested two ways: does it pick the action the expert would have picked, and can it keep the pole up when it plays on its own?
 
-Those two tests can disagree, and that's what this folder is about. Picking the expert's action is measured on situations the expert got itself into. Playing alone puts the copy in situations it got itself into, and a copy that chooses a little differently can drift somewhere the expert never went, where it has no recording to go on. [Measuring the drift](distribution-shift.md) shows where and when that happens.
+Those two tests can disagree, and that's what this folder is about. Picking the expert's action is measured on situations the expert got itself into. Playing alone puts the copy in situations it got itself into, and a copy that chooses a little differently can drift somewhere the expert never went, where it has no recording to go on. [Measuring the drift](distribution-shift.md) shows where and when that happens, and [DAgger](dagger.md) goes after it by asking the expert about the copy's own situations.
 
 ![The live view: from the same start, the expert holds the pole for all 500 steps while the copy trained with seed 2 drifts left and runs off the track at step 342; the strip below marks every step where the expert would have pushed the other way](img/live.gif)
 
