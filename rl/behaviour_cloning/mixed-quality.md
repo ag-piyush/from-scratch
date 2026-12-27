@@ -30,6 +30,44 @@ uv run python -m rl.behaviour_cloning.run_mixed --drivers swing    # one weak dr
 uv run python -m rl.behaviour_cloning.run_mixed --weak 0,1,2,4,8   # more mixes
 ```
 
+## What happened
+
+A weak driver did far more damage than its share of the rows suggests, and how much depended on the driver. With half its rows from the lean driver, plain behaviour cloning didn't land halfway between the two drivers. Its copies played like the lean driver: 45.3 steps on average, against the lean driver's own 42.3 and 382.6 for copies of the expert alone. With half from the swing driver, the copies landed near the swing driver, at 223.4 against its 204.4. Keeping only the best episodes brought the copies back to the expert-only level once the weak episodes were gone, but not above it. The expert and its 5 training episodes are the same as in [Behaviour cloning](README.md#what-happened); the numbers are in `results/mixed_run.json`.
+
+![Two charts. Left: return against the weak driver's share of the training rows, for copies that all hold the expert's 5 episodes. The lean driver's line falls from 383 at 0% to 248 at 20% and 45 at 50%, then stays at the lean driver's own 42. The swing driver's line stays near 365 up to 25%, then drops to 223 at 50% and 207 at 80%, next to the swing driver's own 204. Right: every evaluation episode's return for copies with no lean rows, 3%, 20% and 50% lean rows. With none, all 100 episodes last 284 steps or more. At 3%, 7 end before step 100. At 20%, the episodes split into two groups, 51 ending before step 100 and most of the rest lasting 300 or more. At 50%, all 100 end before step 100](img/mixed.png)
+
+*Mean over five copies; bars are ± 1 standard error. Left: every point holds all 2,500 of the expert's rows, from plain or filtered behaviour cloning. Right: 20 evaluation episodes for each of the five copies.*
+
+**Lean driver** (42.3 steps on its own):
+
+| Weak rows | Every row (plain) | Best 50% of the rows | Best 25% | Best 10% |
+|---|---|---|---|---|
+| None | 382.6 ± 15.7 (2,500 rows, all expert) | 376.1 ± 29.9 (1,500, all expert) | 364.9 ± 28.0 (1,000, all expert) | 276.3 ± 28.8 (500, all expert) |
+| As many as the expert's | 45.3 ± 2.5 (5,025, 50% expert) | 404.1 ± 12.2 (2,568, 97%) | 376.1 ± 29.9 (1,500, 100%) | 364.9 ± 28.0 (1,000, 100%) |
+| Four times the expert's | 42.8 ± 0.7 (12,509, 20%) | 51.2 ± 3.1 (6,262, 40%) | 247.9 ± 28.1 (3,143, 80%) | 376.1 ± 29.9 (1,500, 100%) |
+
+**Swing driver** (204.4 steps on its own):
+
+| Weak rows | Every row (plain) | Best 50% of the rows | Best 25% | Best 10% |
+|---|---|---|---|---|
+| None | 382.6 ± 15.7 (2,500 rows, all expert) | 376.1 ± 29.9 (1,500, all expert) | 364.9 ± 28.0 (1,000, all expert) | 276.3 ± 28.8 (500, all expert) |
+| As many as the expert's | 223.4 ± 11.5 (5,117, 49% expert) | 366.4 ± 21.2 (2,791, 90%) | 376.1 ± 29.9 (1,500, 100%) | 364.9 ± 28.0 (1,000, 100%) |
+| Four times the expert's | 207.3 ± 3.1 (12,717, 20%) | 242.8 ± 9.4 (6,469, 39%) | 363.3 ± 23.3 (3,316, 75%) | 376.1 ± 29.9 (1,500, 100%) |
+
+Each cell is the mean return ± 1 standard error over five copies, then the rows trained on and the share of them from the expert. Cells that keep the same expert episodes and nothing else train exactly the same copies, so their numbers repeat.
+
+**The lean driver takes over.** With half the rows from the lean driver, all 100 evaluation episodes ended before step 100. On 59 of them the copy lasted exactly as many steps as the lean driver itself does from the same start, and on 85 of them with four times as many lean rows. The copy isn't a blend of the two drivers: from most starts, it plays the lean driver's episode. With a fifth of the rows from the lean driver (four times the rows, best 25% kept), the episodes split in two: 51 of 100 ended before step 100, and most of the rest lasted 300 steps or more. Even one lean episode, 68 rows or 3% of the data, put 7 early collapses into 100 episodes, the shortest 40 steps, where the expert-only copies never ended before step 284. Their mean isn't lower (404.1 against 382.6) only because more of their other episodes reached 500 (40 against 20).
+
+**The swing driver pulls the copies toward itself, more gently.** With half the rows from the swing driver, the copies scored 223.4. With four times as many, they scored 207.3, and on 51 of 100 episodes they lasted exactly as long as the swing driver itself. With a quarter of the rows from the swing driver, the copies still reached 363.3, close to the expert-only 382.6. A fifth of the rows from the lean driver had cut that to 247.9.
+
+**Filtering works once the weak episodes are out, and costs data past that.** Every mix filtered down to expert episodes alone came back to the expert-only range: 364.9 to 376.1, with 2 or 3 of them. None clearly beat the copies trained on all 5 expert episodes. The best, 404.1, kept all 5 plus one lean episode, and the gap is inside the noise. Keeping too little loses data even with no weak driver at all: the single best expert episode gives 276.3. The share that works depends on the mix: with the lean driver, half the rows at the expert's size, a tenth at four times. Finding it took scoring every option in the environment, which a fixed recording with no environment to try doesn't allow.
+
+**Held-out accuracy can't see any of this.** Every copy that held all 5 expert episodes picked the expert's action on 84% to 87% of the expert's held-out steps, whether it lasted 382.6 steps or 42.8. Those steps are the expert's own situations, pole upright and cart near the middle, where the expert's rows outnumber the weak driver's. As in [Behaviour cloning](README.md#what-happened), matching the expert on its own situations says little about how a copy plays.
+
+### Gotcha
+
+The share of the rows hides where the rows sit. Every episode starts with the pole upright near the middle, so every episode adds an opening, however long it lasts. Matching the expert's 2,500 rows takes the lean driver 59 episodes, so in the opening its rows outnumber the expert's, which come from only 5 starts. The rest of its rows sit in the leaning, falling situations that follow, which the expert's episodes rarely visit. That plausibly explains the results above. The copies still match the expert on the expert's own steps, yet replay the lean driver's whole episode from the start. At 80% expert rows, almost every episode goes one of two ways: lost in the opening like the lean driver, or past it and on like the expert. The swing driver needs only 13 episodes for the same rows, and its 200-step episodes spread them out, so it gets far fewer openings. This wasn't measured directly. A check would compare each copy's pushes with each driver's over the first steps of its episodes.
+
 ## How the code fits together
 
 **The data.** The expert's part is `run.py`'s recording: the same 5 training episodes and the same 5 held-out episodes. Each weak driver plays its own episodes from seed 5000 on. A mix is the expert's 5 episodes followed by the weak driver's first episodes, as many as it takes for the weak rows to reach a multiple of the expert's 2,500. The default multiples are 0 (the expert alone), 1 (about half the rows each) and 4 (the expert holds a fifth of the rows). A weak driver's bigger mix starts with the same episodes as its smaller one.
