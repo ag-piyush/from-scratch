@@ -2,7 +2,8 @@
 
 Standard library only. The page connects to /events (server-sent events) and draws the run in
 WebGL: CartPole for DQN (live.html, the default), the Q* fit for rl/q_regression, and the expert
-playing next to its copy for rl/behaviour_cloning (each with its own page). Every event is also
+playing next to its copy for rl/behaviour_cloning (each with its own page). rl/behaviour_cloning's
+fork, where copies with different heads drive past a wall, draws on a plain canvas instead. Every event is also
 kept in memory, so a page opened late still gets the whole run.
 """
 

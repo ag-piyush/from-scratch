@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two good drivers · live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e13);--ink:light-dark(#0b0b10,#eef0f6);--mut:light-dark(#5d6170,#9aa0b2);--line:light-dark(#d6d8e0,#2c2f3a);--card:light-dark(#f4f5f8,#171922);--road:light-dark(#e9eaef,#20222c);--hot:#e39b16;--bad:#e0582b;--good:#2e9e5b;--car:#6d5fd6;--ref:light-dark(#9a9eab,#6b7080);--wall:light-dark(#2b2d36,#d9dbe3)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:30px;margin:0 0 4px}
+#st{color:var(--mut);margin:0 0 12px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button,.btn{font:inherit;font-size:14px;background:transparent;color:var(--ink);border:0;padding:5px 12px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--card);font-weight:600}
+.seg button:disabled{color:var(--line);cursor:default}
+.btn{border:1px solid var(--line);border-radius:10px}
+#play{min-width:84px}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#scrub{flex:1;min-width:160px;accent-color:var(--hot)}
+#pos,#ep{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
+.lbl{font-size:13px;color:var(--mut)}
+.cap{font-size:14px;color:var(--mut);margin:0 0 12px;max-width:900px}
+.cap b{color:var(--ink);font-weight:600}
+.lane{display:grid;grid-template-columns:1fr 250px;gap:0;background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:10px}
+@media (max-width:760px){.lane{grid-template-columns:1fr}}
+.road{position:relative}
+.road canvas{display:block;width:100%;height:176px}
+.read canvas{display:block;width:100%;height:176px}
+.read{border-left:1px solid var(--line)}
+.lab{position:absolute;left:14px;top:8px;font-weight:600;font-size:15px;pointer-events:none}
+.lab small{display:block;font-weight:400;color:var(--mut);font-size:13px}
+.end{position:absolute;right:12px;top:8px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.dots{display:flex;gap:4px;padding:0 14px 10px;align-items:center;flex-wrap:wrap}
+.dots button{width:14px;height:14px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer}
+.dots button[aria-current=true]{border-color:var(--ink)}
+.dots span{font-size:12px;color:var(--mut);margin-left:6px;font-variant-numeric:tabular-nums}
+.key{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin:0 4px 0 2px}
+#done{margin-top:10px;font-weight:600}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Two good drivers · live</h1>
+<p id="st">waiting for the training run…</p>
+<div class="bar">
+  <span class="lbl">copy sees</span><span class="seg" id="views" role="group" aria-label="What the copy sees"></span>
+  <span class="lbl">copy</span><span class="seg" id="seeds" role="group" aria-label="Which trained copy"></span>
+  <button class="btn" id="prev" type="button" aria-label="Previous episode">‹</button><span id="ep"></span><button class="btn" id="next" type="button" aria-label="Next episode">›</button>
+</div>
+<div class="bar">
+  <button class="btn" id="play" type="button">Pause</button>
+  <span class="seg" id="speed" role="group" aria-label="Playback speed"><button type="button" data-v="4" aria-pressed="true">1×</button><button type="button" data-v="12" aria-pressed="false">3×</button></span>
+  <input id="scrub" type="range" min="0" max="32" value="0" aria-label="Step to show">
+  <span id="pos"></span>
+</div>
+<p class="cap">The road runs left to right, one step per column; up is the car's left. The <b>wall</b> stands across the middle at step 16. All four copies drive the same episode, from the same start with the same wind. The <span class="key" style="background:var(--ref)"></span>dashed lines are what the left and right drivers did from that start. On the right, what each head says at the current step. In the rounded view, the hollow ring is where the copy thinks it is.</p>
+<div id="lanes"></div>
+<p id="done"></p>
+</main>
+<script>
+"use strict";
+const WAYS = [
+  ["mean", "Mean head", "one number, trained on squared error; steers by it"],
+  ["argmax", "Choice head, argmax", "left / straight / right odds; takes the most likely"],
+  ["sample", "Choice head, sampled", "same head; draws from the odds every step"],
+  ["plan", "Plan head, sampled", "odds over the next 4 steps; draws a plan and follows it"],
+];
+const VIEW_NAME = {exact: "its exact position", coarse: "its position rounded to 0.5"};
+const S = {cfg: null, data: {}, view: null, seed: 0, ep: 0, t: 0, playing: true, speed: 4, hold: 0, training: null};
+const $ = id => document.getElementById(id);
+// canvas can't read light-dark() colours, so resolve each one through a hidden element (once per frame)
+const probeEl = document.createElement("span");
+probeEl.style.display = "none";
+document.body.appendChild(probeEl);
+let colours = {};
+function css(n) {
+  if (!(n in colours)) { probeEl.style.color = `var(${n})`; colours[n] = getComputedStyle(probeEl).color; }
+  return colours[n];
+}
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (reduce) S.playing = false;
+
+// ---------- layout
+const lanes = {};
+for (const [w, title, sub] of WAYS) {
+  const lane = document.createElement("section");
+  lane.className = "lane";
+  lane.innerHTML = `<div><div class="road"><canvas aria-label="${title}: the road"></canvas><div class="lab">${title}<small>${sub}</small></div><div class="end"></div></div><div class="dots" role="group" aria-label="${title}: every episode, click to watch it"></div></div><div class="read"><canvas aria-label="${title}: what the head says at this step"></canvas></div>`;
+  $("lanes").appendChild(lane);
+  const [road, read] = lane.querySelectorAll("canvas");
+  lanes[w] = {road, read, end: lane.querySelector(".end"), dots: lane.querySelector(".dots")};
+}
+
+function fit(c) {
+  const r = c.getBoundingClientRect(), d = devicePixelRatio || 1;
+  if (c.width !== Math.round(r.width * d) || c.height !== Math.round(r.height * d)) {
+    c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+  }
+  const g = c.getContext("2d");
+  g.setTransform(d, 0, 0, d, 0, 0);
+  return [g, r.width, r.height];
+}
+
+// ---------- controls
+function segButtons(el, items, current, onPick) {
+  el.innerHTML = "";
+  for (const [v, label, enabled] of items) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label; b.dataset.v = v;
+    b.setAttribute("aria-pressed", String(String(v) === String(current)));
+    b.disabled = !enabled;
+    b.onclick = () => onPick(v);
+    el.appendChild(b);
+  }
+}
+function controls() {
+  const cfg = S.cfg;
+  if (!cfg) return;
+  segButtons($("views"), cfg.views.map(v => [v, v === "exact" ? "exact" : "rounded", true]), S.view, v => { S.view = v; pick(); });
+  const have = S.data[S.view] || {};
+  segButtons($("seeds"), [...Array(cfg.seeds).keys()].map(s => [s, String(s), s in have]), S.seed, s => { S.seed = +s; pick(); });
+  $("ep").textContent = `episode ${S.ep + 1} of ${cfg.episodes}`;
+}
+function pick() { S.t = 0; S.hold = 0; controls(); dots(); draw(); }
+$("prev").onclick = () => { if (S.cfg) { S.ep = (S.ep + S.cfg.episodes - 1) % S.cfg.episodes; pick(); } };
+$("next").onclick = () => { if (S.cfg) { S.ep = (S.ep + 1) % S.cfg.episodes; pick(); } };
+$("play").onclick = () => { S.playing = !S.playing; $("play").textContent = S.playing ? "Pause" : "Play"; };
+$("play").textContent = S.playing ? "Pause" : "Play";
+for (const b of $("speed").querySelectorAll("button")) b.onclick = () => {
+  S.speed = +b.dataset.v;
+  for (const o of $("speed").querySelectorAll("button")) o.setAttribute("aria-pressed", String(o === b));
+};
+$("scrub").oninput = e => { S.t = +e.target.value; S.hold = 0; draw(); };
+
+function current() { return (S.data[S.view] || {})[S.seed]; }
+
+function outcomeColor(o) { return o === "home" ? css("--good") : o === "wall" ? css("--bad") : css("--hot"); }
+function outcomeText(o) { return o === "home" ? "got home" : o === "wall" ? "hit the wall" : o === "lost" ? "didn't get back" : "off the road"; }
+
+function dots() {
+  const c = current();
+  for (const [w, title] of WAYS) {
+    const el = lanes[w].dots;
+    el.innerHTML = "";
+    if (!c) continue;
+    const eps = c.ways[w];
+    eps.forEach((e, k) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.style.background = outcomeColor(e.outcome);
+      b.setAttribute("aria-label", `episode ${k + 1}: ${outcomeText(e.outcome)}`);
+      b.setAttribute("aria-current", String(k === S.ep));
+      b.onclick = () => { S.ep = k; pick(); };
+      el.appendChild(b);
+    });
+    const home = eps.filter(e => e.outcome === "home").length;
+    const s = document.createElement("span");
+    s.textContent = `${home} of ${eps.length} home`;
+    el.appendChild(s);
+  }
+}
+
+// ---------- drawing
+function roadFrame(g, W, H) {
+  const cfg = S.cfg, L = 40, R = 16, T = 56, B = 10;
+  const sx = s => L + s / cfg.steps * (W - L - R);
+  const sy = x => T + (x + cfg.edge) / (2 * cfg.edge) * (H - T - B);
+  g.fillStyle = css("--road"); g.fillRect(L, sy(-cfg.edge), W - L - R, sy(cfg.edge) - sy(-cfg.edge));
+  g.strokeStyle = css("--line"); g.lineWidth = 1;
+  g.setLineDash([4, 6]); g.beginPath(); g.moveTo(L, sy(0)); g.lineTo(W - R, sy(0)); g.stroke(); g.setLineDash([]);
+  // home band at the end
+  g.fillStyle = css("--good"); g.globalAlpha = 0.25;
+  g.fillRect(sx(cfg.steps) - 4, sy(-cfg.home), 4, sy(cfg.home) - sy(-cfg.home)); g.globalAlpha = 1;
+  // the wall
+  g.fillStyle = css("--wall");
+  g.fillRect(sx(cfg.wall_step) - 3, sy(-cfg.wall_half), 6, sy(cfg.wall_half) - sy(-cfg.wall_half));
+  g.fillStyle = css("--mut"); g.font = "11px system-ui"; g.textAlign = "right"; g.textBaseline = "middle";
+  g.fillText("left", L - 6, sy(-cfg.edge) + 6); g.fillText("right", L - 6, sy(cfg.edge) - 6); g.fillText("0", L - 6, sy(0));
+  return [sx, sy];
+}
+function path(g, xs, upto, sx, sy, color, width, dash) {
+  g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = "round"; g.lineCap = "round";
+  g.beginPath();
+  for (let i = 0; i <= Math.min(upto, xs.length - 1); i++) { const X = sx(i), Y = sy(xs[i]); i ? g.lineTo(X, Y) : g.moveTo(X, Y); }
+  g.stroke(); g.setLineDash([]);
+}
+function car(g, X, Y, ang, color) {
+  g.save(); g.translate(X, Y); g.rotate(ang);
+  g.fillStyle = color; g.beginPath(); g.roundRect(-8, -5, 16, 10, 3); g.fill();
+  g.restore();
+}
+
+function drawRoad(w) {
+  const {road, end} = lanes[w];
+  const [g, W, H] = fit(road);
+  g.clearRect(0, 0, W, H);
+  if (!S.cfg) return;
+  const [sx, sy] = roadFrame(g, W, H);
+  const c = current();
+  if (!c) { end.textContent = ""; g.fillStyle = css("--mut"); g.font = "14px system-ui"; g.textAlign = "center"; g.fillText(S.training ? "training…" : "", W / 2, H / 2 + 14); return; }
+  for (const d of ["left", "right"]) path(g, c.drivers[d][S.ep].x, 99, sx, sy, css("--ref"), 1.2, [3, 4]);
+  const e = c.ways[w][S.ep], n = e.steer.length, t = Math.min(S.t, n);
+  const crashed = t >= n && e.outcome !== "home";
+  path(g, e.x, t, sx, sy, crashed ? css("--bad") : css("--car"), 2.5);
+  const x = e.x[t], nx = e.x[Math.min(t + 1, e.x.length - 1)];
+  const ang = Math.atan2(sy(nx) - sy(x), sx(1) - sx(0)) * (t < n ? 1 : 0);
+  car(g, sx(t), sy(x), ang, crashed ? css("--bad") : css("--car"));
+  if (S.view !== "exact" && t < n && Math.abs(e.seen[t] - x) > 0.005) {
+    g.strokeStyle = css("--car"); g.lineWidth = 1.6; g.beginPath(); g.arc(sx(t), sy(e.seen[t]), 6, 0, 7); g.stroke();
+    g.strokeStyle = css("--car"); g.globalAlpha = 0.5; g.setLineDash([2, 3]);
+    g.beginPath(); g.moveTo(sx(t), sy(x)); g.lineTo(sx(t), sy(e.seen[t])); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  }
+  if (crashed && e.outcome === "wall") {
+    g.strokeStyle = css("--bad"); g.lineWidth = 3; const X = sx(n), Y = sy(e.x[n]);
+    g.beginPath(); g.moveTo(X - 7, Y - 7); g.lineTo(X + 7, Y + 7); g.moveTo(X + 7, Y - 7); g.lineTo(X - 7, Y + 7); g.stroke();
+  }
+  end.textContent = t >= n ? outcomeText(e.outcome) : "";
+  end.style.color = t >= n ? outcomeColor(e.outcome) : "";
+}
+
+const STEER_WORD = {"-1": "left", "0": "straight", "1": "right"};
+function drawRead(w) {
+  const {read} = lanes[w];
+  const [g, W, H] = fit(read);
+  g.clearRect(0, 0, W, H);
+  const c = current();
+  if (!c) return;
+  const e = c.ways[w][S.ep], n = e.steer.length;
+  const i = Math.min(S.t, n - 1), done = S.t >= n;
+  g.textBaseline = "alphabetic"; g.font = "12px system-ui"; g.fillStyle = css("--mut"); g.textAlign = "left";
+  g.fillText(done ? `after the last step (${n})` : `step ${i}: what the head says`, 14, 22);
+  const p = e.probe[i], played = e.steer[i];
+  if (w === "mean") {
+    const L = 24, R = W - 24, mid = (L + R) / 2, y = 88, xv = v => mid + v * (R - L) / 2;
+    g.strokeStyle = css("--line"); g.lineWidth = 1; g.beginPath(); g.moveTo(L, y); g.lineTo(R, y); g.stroke();
+    for (const v of [-1, 0, 1]) { g.beginPath(); g.moveTo(xv(v), y - 6); g.lineTo(xv(v), y + 6); g.stroke(); }
+    g.fillStyle = css("--car"); const v = Math.max(-1, Math.min(1, p));
+    g.fillRect(Math.min(mid, xv(v)), y - 10, Math.abs(xv(v) - mid), 20);
+    g.beginPath(); g.arc(xv(v), y, 6, 0, 7); g.fill();
+    g.fillStyle = css("--mut"); g.textAlign = "center"; g.font = "12px system-ui";
+    g.fillText("full left", xv(-1), y + 28); g.fillText("straight", xv(0), y + 28); g.fillText("full right", xv(1), y + 28);
+    g.fillStyle = css("--ink"); g.font = "600 15px system-ui";
+    const sign = v => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
+    g.fillText(`steers ${sign(v)}` + (Math.abs(p) > 1 ? ` (says ${sign(p)}, clipped)` : ""), mid, y - 22);
+  } else if (w === "argmax" || w === "sample") {
+    const names = ["left", "straight", "right"], bw = 44, gap = 22, x0 = (W - (3 * bw + 2 * gap)) / 2, base = 130, top = 52;
+    names.forEach((nm, k) => {
+      const X = x0 + k * (bw + gap), h = p[k] * (base - top), chosen = (k - 1) === played;
+      g.fillStyle = css("--line"); g.fillRect(X, top, bw, base - top);
+      g.fillStyle = chosen ? css("--car") : css("--ref"); g.fillRect(X, base - h, bw, h);
+      g.fillStyle = css("--ink"); g.textAlign = "center"; g.font = (chosen ? "600 " : "") + "12px system-ui";
+      g.fillText(`${Math.round(p[k] * 100)}%`, X + bw / 2, top - 4);
+      g.fillStyle = chosen ? css("--ink") : css("--mut"); g.fillText(nm, X + bw / 2, base + 16);
+    });
+    g.fillStyle = css("--mut"); g.font = "12px system-ui"; g.textAlign = "center";
+    g.fillText(w === "argmax" ? "plays the tallest bar" : "draws one at these odds", W / 2, H - 8);
+  } else if (w === "plan") {
+    const k = S.cfg.plan, at = i % k, cw = 44, gap = 8, x0 = (W - (k * cw + (k - 1) * gap)) / 2, y = 58;
+    p.forEach((s, j) => {
+      const X = x0 + j * (cw + gap), now = j === at && !done, past = j < at || done;
+      g.fillStyle = now ? css("--car") : css("--line"); g.globalAlpha = past && !now ? 0.55 : 1;
+      g.beginPath(); g.roundRect(X, y, cw, 40, 6); g.fill(); g.globalAlpha = 1;
+      g.fillStyle = now ? "#fff" : css("--ink"); g.font = "600 18px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(s < 0 ? "↑" : s > 0 ? "↓" : "→", X + cw / 2, y + 20);
+      g.textBaseline = "alphabetic"; g.font = "11px system-ui"; g.fillStyle = css("--mut");
+      g.fillText(STEER_WORD[String(s)], X + cw / 2, y + 56);
+    });
+    g.fillStyle = css("--mut"); g.font = "12px system-ui"; g.textAlign = "center";
+    g.fillText(`drawn at step ${i - at} · ↑ is left, as on the road`, W / 2, H - 8);
+  }
+}
+
+function draw() {
+  colours = {};
+  for (const [w] of WAYS) { drawRoad(w); drawRead(w); }
+  const c = current();
+  $("scrub").max = S.cfg ? S.cfg.steps : 32; $("scrub").value = S.t;
+  $("pos").textContent = c ? `step ${Math.min(S.t, S.cfg.steps)} of ${S.cfg.steps}` : "";
+}
+
+let last = performance.now(), acc = 0;
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (S.playing && current()) {
+    if (S.t >= S.cfg.steps) {
+      S.hold += dt;
+      if (S.hold > 1.2) { S.ep = (S.ep + 1) % S.cfg.episodes; S.t = 0; S.hold = 0; acc = 0; controls(); dots(); }
+    } else {
+      acc += dt * S.speed;
+      while (acc >= 1 && S.t < S.cfg.steps) { S.t++; acc -= 1; }
+    }
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+addEventListener("resize", draw);
+
+// ---------- events
+function status() {
+  const cfg = S.cfg; if (!cfg) return;
+  const ready = cfg.views.map(v => `${v === "exact" ? "exact" : "rounded"} view: ${Object.keys(S.data[v] || {}).length} of ${cfg.seeds} copies`).join(" · ");
+  const tr = S.training ? `training the ${S.training.view === "exact" ? "exact" : "rounded"}-view copy ${S.training.seed}… · ` : "";
+  $("st").textContent = tr + ready;
+}
+const es = new EventSource("/events");
+es.onmessage = m => {
+  const ev = JSON.parse(m.data);
+  if (ev.type === "config") { S.cfg = ev; S.view = ev.views[0]; controls(); status(); draw(); }
+  else if (ev.type === "training") { S.training = ev; status(); draw(); }
+  else if (ev.type === "copy") {
+    (S.data[ev.view] = S.data[ev.view] || {})[ev.seed] = ev;
+    if (S.training && S.training.view === ev.view && S.training.seed === ev.seed) S.training = null;
+    if (ev.view === S.view && ev.seed === S.seed) { S.t = 0; dots(); }
+    controls(); status();
+  } else if (ev.type === "done") { S.training = null; status(); $("done").textContent = ev.text; es.close(); }
+};
+</script>
+</body>
+</html>
