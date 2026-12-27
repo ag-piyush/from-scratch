@@ -3,6 +3,7 @@
     uv run python -m rl.behaviour_cloning.run_dagger                          # 5 demos, 5 rounds of 2 episodes
     uv run python -m rl.behaviour_cloning.run_dagger --demos 1                # start from a single episode
     uv run python -m rl.behaviour_cloning.run_dagger --rounds 8 --episodes 1  # more, smaller rounds
+    uv run python -m rl.behaviour_cloning.run_dagger --seeds 1 --trace        # step through the last copy's updates
 
 Both methods start from the same copies as run.py: the same expert episodes, the same split and
 the same seeds, so round 0 reproduces run.py's numbers. Then, for each seed:
@@ -26,6 +27,11 @@ Every copy, from both methods and every round, is scored three ways:
     held-out     how often its top action matches the expert's on the held-out expert episodes
 
 Writes rl/behaviour_cloning/results/dagger_run.json.
+
+--trace records seed 0's last DAgger copy, the one trained on the expert's episodes and every
+round's labelled steps, into runs/bc_dagger_seed0.jsonl (see viz.py), and opens the nnviz viewer on
+it. Its panel says who played the row being followed, the expert or the copy in some round; the
+expert labelled them all. A traced run writes its results JSON to runs/ instead of results/.
 """
 
 import argparse
@@ -53,6 +59,14 @@ def first_episodes(demos, m):
     keep = demos.episode < m
     return bc.Demos(obs=demos.obs[keep], actions=demos.actions[keep], episode=demos.episode[keep],
                     returns=list(demos.returns[:m]))
+
+
+def dagger_who(n_demos, rounds, episodes):
+    """Who played and who labelled each episode of the last round's data, one (played by, labelled
+    by) pair per episode for the trace's panel: the expert's n_demos episodes, then `episodes`
+    episodes per round, each played by the copy of the round before and labelled by the expert."""
+    return [("Expert", "Expert")] * n_demos + [(f"Copy, round {r}", "Expert")
+                                               for r in range(1, rounds + 1) for _ in range(episodes)]
 
 
 def score(net, teacher, val, n_eval, eval_seed):
@@ -85,6 +99,10 @@ def main():
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--epochs", type=int, default=EPOCHS)
     ap.add_argument("--eval", type=int, default=EVAL_EPISODES, help="episodes to score each copy over")
+    ap.add_argument("--trace", action="store_true", help="record seed 0's last DAgger copy and open the nnviz viewer")
+    ap.add_argument("--trace-every", type=int, default=None,
+                    help="updates between recorded ones (default: the first update of every epoch)")
+    ap.add_argument("--port", type=int, default=8766, help="first port to try for the nnviz viewer")
     args = ap.parse_args()
 
     if not expert.PATH.exists():
@@ -100,6 +118,13 @@ def main():
           f"held-out rows ({args.val} episodes); {args.rounds} rounds of {args.episodes} episodes each, "
           f"{args.seeds} seeds\n")
 
+    trace = None
+    if args.trace:
+        from nnviz.server import serve
+        trace = pathlib.Path("runs") / "bc_dagger_seed0.jsonl"
+        trace.unlink(missing_ok=True)
+        print(f"nnviz viewer: {serve(trace, port=args.port)}  (fills in once seed 0 reaches round {args.rounds})\n")
+
     per_seed = {}
     for seed in range(args.seeds):
         t0 = time.time()
@@ -108,8 +133,18 @@ def main():
             net, _ = clone(data, val, seed, args.epochs)
             return net
 
+        def fit_dagger(data, seed=seed):
+            # dagger() calls this once per round; with --trace, seed 0's last call is recorded
+            last = len(data.returns) == len(train.returns) + args.rounds * args.episodes
+            if not (trace and seed == 0 and last):
+                return fit(data)
+            net, _ = clone(data, val, seed, args.epochs, trace=trace, trace_every=args.trace_every,
+                           who=dagger_who(len(train.returns), args.rounds, args.episodes),
+                           title=f"DAgger, round {args.rounds} \u00b7 CartPole-v1")
+            return net
+
         env = gym.make("CartPole-v1")
-        rounds = dg.dagger(env, teacher, train, fit, args.rounds, args.episodes, seed=ROLLOUT_SEED + 100 * seed)
+        rounds = dg.dagger(env, teacher, train, fit_dagger, args.rounds, args.episodes, seed=ROLLOUT_SEED + 100 * seed)
         env.close()
 
         rows = {"dagger": [], "more_demos": []}
@@ -149,7 +184,8 @@ def main():
           f"min {min(expert_returns):.0f}. Round 0 is plain behaviour cloning on the first {args.demos} "
           f"episodes: the same copies as run.py")
 
-    out = pathlib.Path(__file__).parent / "results" / "dagger_run.json"
+    # a traced run is a look, not a result: keep it out of results/ (runs/ is gitignored)
+    out = (pathlib.Path("runs") if trace else pathlib.Path(__file__).parent / "results") / "dagger_run.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps({
         "config": {"demos": args.demos, "val": args.val, "rounds": args.rounds, "episodes": args.episodes,
@@ -161,6 +197,9 @@ def main():
         "seeds": per_seed,
     }))
     print(f"saved {out}")
+    if trace:
+        print(f"trace saved: {trace}  (reopen later: uv run python -m nnviz {trace})")
+        input("The viewer stays up until you press Enter here... ")
 
 
 if __name__ == "__main__":

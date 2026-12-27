@@ -35,6 +35,7 @@ uv run python -m rl.behaviour_cloning.expert             # once: train the exper
 uv run python -m rl.behaviour_cloning.run                # copy 5 expert episodes, 5 seeds
 uv run python -m rl.behaviour_cloning.run --demos 1      # copy a single episode
 uv run python -m rl.behaviour_cloning.run --live         # same, watched in your browser (WebGL)
+uv run python -m rl.behaviour_cloning.run --seeds 1 --trace   # step through one copy's training updates in nnviz
 ```
 
 ## What happened
@@ -60,7 +61,24 @@ Your numbers will differ from these, maybe a lot. `expert.py` trains the expert 
 
 ## Watching it
 
-`--live` opens a page in your browser. While each copy trains, two charts show its loss and accuracy after every pass over the data, next to the score you'd get by always picking the expert's most common action. When a copy finishes, two carts play from the same starting position: the expert on top, the copy below. At every step of the copy's episode, the expert is asked what it would have done in the copy's situation, and a strip under the carts marks each step where the answers differ. The copy's action is always the one played; the expert only answers. A slider and the strip jump to any step, and there's one button per copy.
+**Live view.** `--live` opens a page in your browser. While each copy trains, two charts show its loss and accuracy after every pass over the data, next to the score you'd get by always picking the expert's most common action. When a copy finishes, two carts play from the same starting position: the expert on top, the copy below. At every step of the copy's episode, the expert is asked what it would have done in the copy's situation, and a strip under the carts marks each step where the answers differ. The copy's action is always the one played; the expert only answers. A slider and the strip jump to any step, and there's one button per copy.
+
+**Stepping through one update.** `--trace` records seed 0's copy into `runs/bc_seed0.jsonl` and opens the [nnviz](../../nnviz/README.md) viewer at http://127.0.0.1:8766/, which fills in as the copy trains. It records the first update of every epoch (`--trace-every N` records one in every N instead), in four stages:
+
+- **Batch:** the copy runs on one row of the 64 the update trains on. The panel says which episode and step the row came from, who played it, who labelled it, and whether the copy already picks the label.
+- **Loss:** softmax turns the two logits into probabilities. The row's loss is −log of the probability the copy gives the label, shown next to the batch's mean loss, which is what the optimizer minimises.
+- **Backprop:** that row's gradient. In DQN only the action taken gets a gradient. Here both logits get one, the same size with opposite signs: p(label) − 1 on the label's logit and p(other) on the other one.
+- **Update:** after Adam's step, how much every weight moved, and the label's probability on the row and the batch's loss, before and after.
+
+What each stage shows is set in `viz.py`. Tracing doesn't change training: `test_viz.py` checks that the losses and weights are identical with and without it. A traced run writes `bc_run.json` to `runs/` rather than `results/`, so a quick look never overwrites a full run. [DAgger](dagger.md#watching-it), [mixed-quality recordings](mixed-quality.md#watching-it) and [two good drivers](multimodality.md#watching-it) take `--trace` too.
+
+![nnviz on behaviour cloning, Backprop stage at epoch 31: the gradient is +0.854 on the left logit and −0.854 on the right one, and spreads back through every unit that was on](img/trace-backprop.png)
+
+*Seed 0's copy at epoch 31, Backprop. The expert pushed right here, but the copy gives left a probability of 0.854, so the gradient is +0.854 on the left logit and −0.854 on the right one. Gradient descent moves against the sign, so the step pushes left down and right up.*
+
+![nnviz on behaviour cloning, Update stage at the same step: p(right) on this row falls from 0.146 to 0.139, and the batch's loss rises from 0.259 to 0.265](img/trace-update.png)
+
+*The same step, Update. The step made right less likely on this row (0.146 to 0.139) and even raised the loss on its own batch (0.259 to 0.265). Neither has to fall. Adam follows the mean gradient over all 64 rows, not this row's, and it carries momentum from earlier batches. In the run shown here, the batch's own loss rose after 28% of the copy's 2,000 updates, though never in the first two epochs, and 92% of those steps pointed against that batch's gradient. Per-weight scaling alone can't do that; momentum can.*
 
 ## How the code fits together
 
@@ -81,6 +99,7 @@ saved expert → rollout → Demos → split_episodes → train_bc (cross-entrop
 - `expert.py` trains the DQN with a target network refreshed every 100 updates, keeps the first seed whose greedy policy averages at least 475 over 20 episodes it never trained on, and saves it. `load` reads it back, frozen.
 - `bc.py` holds the five pieces above, plus `relabel`, which [Measuring the drift](distribution-shift.md) uses. `Demos` is the recording: observations, actions, episode numbers and each episode's return.
 - `run.py` records the expert, trains a fresh copy per seed with `clone`, and prints each copy's accuracy and return next to the expert's. `playback` plays one episode with the copy and asks the expert, at every step, what it would have done. `--live` sends both to `live.html`, served through DQN's `live.py`.
+- `viz.py` sets what nnviz shows for one training update. `clone`'s `trace` argument hooks it in from outside the training loop: a hook on the network keeps the batch it was just given, and two optimizer hooks record the stages before and after each step. So `train_bc` doesn't change. The batch's labels, episodes and steps are found by matching its rows against the recording. The fork's heads in [two good drivers](multimodality.md) are watched the same way.
 
 ## How it's checked
 
@@ -88,12 +107,14 @@ saved expert → rollout → Demos → split_episodes → train_bc (cross-entrop
 - **Splitting.** Whole episodes go to one side, keep their order and rows, and are renumbered from 0.
 - **Training.** The loss matches `F.cross_entropy` with the weights held still, there's one update per batch, and every row is served once per epoch in a fresh order.
 - **The run script.** Watching changes nothing: losses and weights come out identical with and without it. The per-epoch numbers are measured after each epoch's last update, and the playback only asks the expert; the episode is the same one the copy plays with nobody asked.
+- **Tracing.** Losses and weights also come out identical with and without `--trace`. Retraining the same copy by hand, batch by batch, every recorded row is the first row of the batch its update trained on, with that batch's loss before and after the step. The gradient at the output is the softmax minus the label, both logits get one, and the panel names the right episode, step, player and labeller.
 - **In the runs.** The expert's own return (500 on every evaluation episode) is the ceiling, and always picking its most common action is the floor for accuracy.
 
 ## Builds on
 
 - [Fitting Q* with a network](../q_regression/README.md): `make_loader` and `train_epochs`, the loader and training loop.
 - [DQN](../dqn/README.md): the Q-network, target network and training settings that make the expert, and its live-view server.
+- [nnviz](../../nnviz/README.md): the viewer behind `--trace`.
 
 ## References
 

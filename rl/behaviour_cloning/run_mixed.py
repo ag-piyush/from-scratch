@@ -4,6 +4,7 @@ on everything, next to filtered behaviour cloning on the best episodes only.
     uv run python -m rl.behaviour_cloning.run_mixed                     # both weak drivers, 5 seeds
     uv run python -m rl.behaviour_cloning.run_mixed --drivers swing     # one weak driver
     uv run python -m rl.behaviour_cloning.run_mixed --weak 0,1,2,4,8    # more mixes
+    uv run python -m rl.behaviour_cloning.run_mixed --drivers lean --weak 1 --keep 1 --seeds 1 --trace
 
 The expert's recording is run.py's: the same 5 training episodes, the same 5 held-out episodes.
 Each weak driver plays its own episodes from WEAK_SEED on:
@@ -25,6 +26,12 @@ Each copy is the same network as run.py's, trained the same way, and scored by i
 The table also shows how many rows each copy trained on and what share of them came from the expert.
 
 Writes rl/behaviour_cloning/results/mixed_run.json.
+
+--trace records seed 0's copy in the first mix that holds a weak driver's rows into
+runs/bc_mixed_seed0.jsonl (see viz.py), and opens the nnviz viewer on it; pick the mix with
+--drivers, --weak and --keep, as in the command above. Its panel says who drove the row being
+followed, so a weak driver's label can be watched pulling the copy its way. A traced run writes its
+results JSON to runs/ instead of results/.
 """
 
 import argparse
@@ -87,6 +94,17 @@ def filtered(expert_demos, weak_demos, keep):
     return data, expert_rows
 
 
+def who_drove(expert_demos, weak_demos, keep, name):
+    """Who drove each episode of filtered(expert_demos, weak_demos, keep)'s data, one text per
+    episode: "Expert", or the weak driver's name. Found the way filtered() counts the expert's rows,
+    by running the same filter over a column that says who drove."""
+    mix = dg.aggregate(expert_demos, weak_demos)
+    who = torch.cat([torch.ones(len(expert_demos.actions)), torch.zeros(len(weak_demos.actions))])
+    kept = mx.best_episodes(mix._replace(obs=who.unsqueeze(1)), keep)
+    first_rows = torch.searchsorted(kept.episode, torch.arange(len(kept.returns)))  # episodes are in order
+    return ["Expert" if kept.obs[i, 0] == 1 else f"{name.capitalize()} driver" for i in first_rows.tolist()]
+
+
 def evaluate(net, val, n_eval):
     returns = record(bc.greedy(net), n_eval, EVAL_SEED).returns
     return {"returns": returns, "return": float(np.mean(returns)),
@@ -101,6 +119,11 @@ def main():
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--epochs", type=int, default=EPOCHS)
     ap.add_argument("--eval", type=int, default=EVAL_EPISODES, help="episodes to score each copy over")
+    ap.add_argument("--trace", action="store_true",
+                    help="record seed 0's copy in the first mix with weak rows and open the nnviz viewer")
+    ap.add_argument("--trace-every", type=int, default=None,
+                    help="updates between recorded ones (default: the first update of every epoch)")
+    ap.add_argument("--port", type=int, default=8766, help="first port to try for the nnviz viewer")
     args = ap.parse_args()
     drivers = args.drivers.split(",")
     multiples = [float(x) for x in args.weak.split(",")]
@@ -116,16 +139,33 @@ def main():
     print(f"expert: {n_expert} training rows ({DEMOS} episodes), {len(val.actions)} held-out rows; "
           f"its own return on the {args.eval} evaluation episodes: {np.mean(expert_returns):.1f}")
 
+    trace = None
+    if args.trace:
+        from nnviz.server import serve
+        trace = pathlib.Path("runs") / "bc_mixed_seed0.jsonl"
+        trace.unlink(missing_ok=True)
+        print(f"nnviz viewer: {serve(trace, port=args.port)}  (records seed 0's copy in the first mix with weak rows)")
+    traced = False  # only one copy is traced
+
     cache = {}  # m = 0 trains on the expert alone, the same for every driver
 
-    def cell(weak, m, keep):
+    def cell(weak, m, keep, name):
+        nonlocal traced
         key = (0.0, keep) if m == 0 else None
         if key in cache:
             return cache[key]
         data, expert_rows = filtered(train, weak, keep)
         seeds = []
         for seed in range(args.seeds):
-            net, _ = clone(data, val, seed, args.epochs)
+            look = {}
+            if trace and not traced and m > 0 and seed == 0:
+                traced = True
+                mix = "equal rows" if m == 1 else f"{m:g}\u00d7 the expert\u2019s rows"
+                kept = "all kept" if keep == 1 else f"best {keep:.0%} kept"
+                look = {"trace": trace, "trace_every": args.trace_every,
+                        "who": [(d, d) for d in who_drove(train, weak, keep, name)],  # each driver labels its own pushes
+                        "title": f"Expert + {name} driver, {mix}, {kept} \u00b7 CartPole-v1"}
+            net, _ = clone(data, val, seed, args.epochs, **look)
             seeds.append(evaluate(net, val, args.eval))
         ret, ret_se = mean_se([s["return"] for s in seeds])
         out = {"weak": m, "keep": keep, "rows": len(data.actions), "expert_rows": expert_rows,
@@ -146,7 +186,7 @@ def main():
             weak = first_rows(weak_all, int(m * n_expert))
             for keep in keeps:
                 cells.append({"weak_episodes": len(weak.returns), "weak_rows": len(weak.actions),
-                              **cell(weak, m, keep)})
+                              **cell(weak, m, keep, name)})
         results[name] = {"own_returns": own, "cells": cells}
 
         print(f"\n{name} driver, which {DESCRIBE[name]} ({time.time() - t0:.0f}s): its own return on the "
@@ -161,7 +201,8 @@ def main():
                 f"   {c['return']:5.1f} ± {c['return_se']:4.1f} {c['rows']:6d} {c['expert_rows'] / c['rows']:4.0%}"
                 for c in row))
 
-    out = pathlib.Path(__file__).parent / "results" / "mixed_run.json"
+    # a traced run is a look, not a result: keep it out of results/ (runs/ is gitignored)
+    out = (pathlib.Path("runs") if trace else pathlib.Path(__file__).parent / "results") / "mixed_run.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps({
         "config": {"drivers": drivers, "weak": multiples, "keep": keeps, "seeds": args.seeds,
@@ -172,6 +213,9 @@ def main():
         "drivers": results,
     }))
     print(f"\nsaved {out}")
+    if trace:
+        print(f"trace saved: {trace}  (reopen later: uv run python -m nnviz {trace})")
+        input("The viewer stays up until you press Enter here... ")
 
 
 if __name__ == "__main__":

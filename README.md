@@ -43,10 +43,11 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 - [One DQN update on CartPole, stage by stage](nnviz/README.md)
 - [Why a network with one-hot inputs gets every unseen state wrong, and (row, column) inputs don't](rl/q_regression/README.md)
 - [Why a copy that picks the expert's action 86% of the time still runs off the track](rl/behaviour_cloning/README.md)
+- [Why a training step can raise the loss on the very batch it trained on](rl/behaviour_cloning/README.md#watching-it)
 
 ## Tools
 
-**[nnviz](nnviz/)** records one training step of a small network every N steps (the forward pass, one sample's backward pass, the weight update) and lets you step through it. It was built for this repo rather than rebuilt from a blank file. DQN uses it: `uv run python -m rl.dqn.run_online --seeds 1 --trace`.
+**[nnviz](nnviz/)** records one training step of a small network every N steps (the forward pass, one sample's backward pass, the weight update) and lets you step through it. It was built for this repo rather than rebuilt from a blank file. DQN and behaviour cloning use it: `uv run python -m rl.dqn.run_online --seeds 1 --trace` or `uv run python -m rl.behaviour_cloning.run --seeds 1 --trace`.
 
 ## Layout
 

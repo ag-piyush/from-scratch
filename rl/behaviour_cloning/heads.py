@@ -17,12 +17,15 @@ Every head is the same two-layer network as the DQN's, and sees the observation 
     uv run pytest rl/behaviour_cloning/test_heads.py -k policy         # the four ways to play
 """
 
+import math
+
 import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import TensorDataset
 
 import rl.behaviour_cloning.fork as fk
+import rl.behaviour_cloning.viz as viz
 import rl.q_regression.data as qd
 import rl.q_regression.train as tr
 from rl.dqn.q_net import QNet
@@ -63,9 +66,14 @@ def plan_steers(index, k=PLAN):
     return digits[::-1]
 
 
-def train(head, demos, view, seed, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR):
+def train(head, demos, view, seed, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR, trace=None, trace_every=None,
+          title=None):
     """A fresh network for head ("mean", "choice" or "plan"), its weights and batch order seeded from
-    seed, trained with Adam on view(demos.obs). Returns (net, each epoch's mean loss per sample)."""
+    seed, trained with Adam on view(demos.obs). Returns (net, each epoch's mean loss per sample).
+
+    trace: a .jsonl path to record the network's updates into for the nnviz viewer (viz.py), one in
+    every trace_every (default: the first update of every epoch), with title as the viewer's
+    heading. The mean and choice heads only. Tracing changes nothing."""
     if head == "mean":
         n_out, targets, loss_fn = 1, demos.actions.float().unsqueeze(1), nn.MSELoss()
     elif head == "choice":
@@ -77,7 +85,17 @@ def train(head, demos, view, seed, epochs=EPOCHS, batch_size=BATCH_SIZE, lr=LR):
     torch.manual_seed(seed)
     net = QNet(demos.obs.shape[1], n_out)
     loader = qd.make_loader(TensorDataset(view(demos.obs), targets), batch_size, shuffle=True, seed=seed)
-    losses = tr.train_epochs(net, loader, torch.optim.Adam(net.parameters(), lr=lr), epochs, loss_fn)
+    optimizer = torch.optim.Adam(net.parameters(), lr=lr)
+    tracer = watching = None
+    if trace:
+        every = trace_every or math.ceil(len(targets) / batch_size)
+        tracer = viz.make_head_tracer(net, head, trace, every, title or f"Fork, {head} head")
+        watching = viz.watch_head(net, optimizer, tracer, head, demos, view, batch_size)
+        loss_fn = watching.loss(loss_fn)  # the same loss, but the watcher sees each batch's labels
+    losses = tr.train_epochs(net, loader, optimizer, epochs, loss_fn)
+    if watching:
+        watching.remove()
+        tracer.close()
     net.eval()
     return net, losses
 

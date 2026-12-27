@@ -33,6 +33,7 @@ uv run pytest rl/behaviour_cloning/test_fork.py rl/behaviour_cloning/test_heads.
 uv run python -m rl.behaviour_cloning.run_fork                    # both views, 5 seeds (about three minutes)
 uv run python -m rl.behaviour_cloning.run_fork --views coarse     # the rounded view only
 uv run python -m rl.behaviour_cloning.run_fork --live             # same, and watch the copies drive in your browser
+uv run python -m rl.behaviour_cloning.run_fork --views coarse --seeds 1 --trace mean   # step through the mean head's updates in nnviz (or --trace choice)
 uv run python -m rl.behaviour_cloning.expert                      # once, if there's no saved expert yet
 uv run python -m rl.behaviour_cloning.run_fork --cartpole         # also the CartPole check (about a minute more)
 ```
@@ -66,7 +67,17 @@ Sampling pays for every bit of probability the head puts in the wrong place; arg
 
 ## Watching it
 
-`--live` opens a page in your browser. As each copy finishes training, its four ways of playing drive the same 20 episodes on four roads, one under the other, each episode from the same start with the same wind, next to dashed lines showing what the left and right drivers did from that start. Beside each road is what that head says at the current step: the mean head's number on a line from full left to full right, the choice head's odds for left, straight and right with the one played filled in, and the plan head's four drawn steps with the current one lit. In the rounded view, a hollow ring marks where the copy thinks it is. Buttons switch between the views and between the copies; a row of dots under each road shows how each episode ended, and clicking one plays it. These replays are seeded episode by episode, so they're not the scored episodes, and watching changes nothing in the scores. Like every run, it writes `results/fork_run.json`, so a quick look with `--seeds 1` replaces the five-seed file.
+**Live view.** `--live` opens a page in your browser. As each copy finishes training, its four ways of playing drive the same 20 episodes on four roads, one under the other, each episode from the same start with the same wind, next to dashed lines showing what the left and right drivers did from that start. Beside each road is what that head says at the current step: the mean head's number on a line from full left to full right, the choice head's odds for left, straight and right with the one played filled in, and the plan head's four drawn steps with the current one lit. In the rounded view, a hollow ring marks where the copy thinks it is. Buttons switch between the views and between the copies; a row of dots under each road shows how each episode ended, and clicking one plays it. These replays are seeded episode by episode, so they're not the scored episodes, and watching changes nothing in the scores. Like every run, it writes `results/fork_run.json`, so a quick look with `--seeds 1` replaces the five-seed file.
+
+**Stepping through one update.** `--trace mean` or `--trace choice` records seed 0's mean or choice head into `runs/fork_HEAD_VIEW_seed0.jsonl` and opens the [nnviz](../../nnviz/README.md) viewer on it, with the same four stages as [Behaviour cloning](README.md#watching-it). It traces the rounded view unless `--trace-view exact` says otherwise. In the rounded view many rows look exactly alike, so the panel also counts the recorded rows that look exactly like the one being followed, and how they steer. The plan head can't be traced: nnviz draws every output, and it has 81. A traced run writes `fork_run.json` to `runs/`, so it doesn't replace the five-seed file.
+
+![nnviz on the mean head in the rounded view, Backprop stage at epoch 81: at step 8, seen in the middle of the road, the row says left; the head steers −0.029, so the gradient at its output is +1.94, and the 200 rows that look the same average 0](img/trace-fork-mean.png)
+
+*Seed 0's mean head in the rounded view at epoch 81, Backprop. At step 8 with the car seen in the middle, 200 recorded rows look exactly like this one: 100 from the left driver steering left and 100 from the right driver steering right, so their average is 0. This row says left and the head steers −0.029, so the gradient is +1.94, pulling the steering toward −1. The rows that say right pull just as hard the other way. The step that followed moved the steering on this row to −0.022: toward their average of 0, not toward this row's label.*
+
+![nnviz on the choice head at the same step, Backprop stage: probabilities 0.53 left, 0.07 straight and 0.40 right, gradients −0.47, +0.07 and +0.40, next to the look-alikes' shares of 0.5 left and 0.5 right](img/trace-fork-choice.png)
+
+*The choice head at the same step, Backprop. It gives this row 0.53 left, 0.07 straight and 0.40 right, close to how the look-alikes steer: half left, half right. The gradient raises left and lowers the other two; a look-alike that says right does the opposite. Neither side wins, so both stay in the head. Sampling draws from those odds, and argmax has to pick one.*
 
 ## How the code fits together
 
@@ -82,8 +93,8 @@ Sampling pays for every bit of probability the head puts in the wrong place; arg
 **The files.**
 
 - `fork.py` holds the task (`Fork`), the two drivers, `drive`, which plays episodes like `bc.rollout` but keeps the exact positions and how each episode ended, and `coarse`, the rounded view.
-- `heads.py` codes plans (`plan_targets`, `plan_steers`), trains any of the three heads (`train`), and turns them into players: `mean_policy`, `argmax_policy`, `sample_policy` and `plan_policy`.
-- `run_fork.py` records the drivers, trains and plays every copy for every view and seed, sorts the wall hits (`switches`, `turned_back`, `cause`), prints a table per view and writes `results/fork_run.json`. `--cartpole` adds the CartPole check, pushing with a fraction of CartPole's usual push (`play_cartpole`). `--live` sends each copy's replays (`live_episodes`, built from `playback`) to `fork_live.html`, served through DQN's `live.py`.
+- `heads.py` codes plans (`plan_targets`, `plan_steers`), trains any of the three heads (`train`), and turns them into players: `mean_policy`, `argmax_policy`, `sample_policy` and `plan_policy`. With a `trace` path, `train` records the mean or choice head's updates for nnviz (`viz.py`), handing its loss to the watcher so it sees each batch's labels.
+- `run_fork.py` records the drivers, trains and plays every copy for every view and seed, sorts the wall hits (`switches`, `turned_back`, `cause`), prints a table per view and writes `results/fork_run.json`. `--cartpole` adds the CartPole check, pushing with a fraction of CartPole's usual push (`play_cartpole`). `--live` sends each copy's replays (`live_episodes`, built from `playback`) to `fork_live.html`, served through DQN's `live.py`. `--trace` passes the trace arguments to seed 0's chosen head (`copies`, `run_view`).
 
 ## How it's checked
 
@@ -98,6 +109,7 @@ Sampling pays for every bit of probability the head puts in the wrong place; arg
   - Training goes through the view: a choice head trained on the rounded view can't tell positions −0.1 and +0.1 apart, where one trained on the exact view can. The same seed trains the same network, and the mean head's loss is `F.mse_loss`.
 - **The players.** The mean player clips. Argmax takes the largest score. The sampling player's choices match the softmax over 20,000 draws, and the same generator seed repeats them. The plan player asks the network once every 4 steps and follows the plan in between, whatever the network would now say, and shows the plan it's following.
 - **The run script.** Hand-made episodes check how wall hits are sorted, and which side and how many switches are counted. Pushing CartPole with a fraction of its usual push matches doing it by hand. Watching changes nothing: the scores come out the same with and without the live view, and the scored players' draws are untouched by the replays. Every replayed episode of every copy and both drivers starts from the same place.
+- **Tracing.** Tracing a head changes neither its losses nor its weights, and a run's scores come out the same with and without it. Retraining a head by hand, batch by batch, every recorded row shows its own label from the batch, not a look-alike's, with that batch's loss before and after the step. The look-alike counts match the recording. The mean head's gradient is twice its error, the choice head's is the softmax minus the label, and only seed 0's chosen head is recorded.
 - **In the runs.** Both drivers get home on all 100 evaluation episodes, which is the ceiling.
 
 ## Builds on
@@ -106,6 +118,7 @@ Sampling pays for every bit of probability the head puts in the wrong place; arg
 - [DAgger](dagger.md): `aggregate`, which joins two recordings.
 - [Fitting Q* with a network](../q_regression/README.md): `make_loader` and `train_epochs`, the loader and training loop.
 - [DQN](../dqn/README.md): the network shape, and the experts for the CartPole check.
+- [nnviz](../../nnviz/README.md): the viewer behind `--trace`.
 
 ## References
 

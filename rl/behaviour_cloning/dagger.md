@@ -32,6 +32,7 @@ uv run python -m rl.behaviour_cloning.expert                             # once,
 uv run python -m rl.behaviour_cloning.run_dagger                         # 5 expert episodes, then 5 rounds of 2
 uv run python -m rl.behaviour_cloning.run_dagger --demos 1               # start from a single expert episode
 uv run python -m rl.behaviour_cloning.run_dagger --rounds 8 --episodes 1 # more, smaller rounds
+uv run python -m rl.behaviour_cloning.run_dagger --seeds 1 --trace       # step through the last copy's training updates in nnviz
 ```
 
 ## What happened
@@ -63,6 +64,14 @@ Labels are the rows each copy trained on, averaged over the five seeds. Returns 
 
 More of the expert's episodes can make a copy worse. Seed 0's copy lasted 435 steps on 5 expert episodes and 381 on 15. Over rounds 1 to 5, 21 of the more-demos copies' 500 evaluation episodes ended within 37 steps, the pole falling almost at once, 7 of them from the same starting position. No DAgger copy, round 0 included, ever ended an episode before step 284. Behaviour cloning promises nothing about the situations the copy reaches, because none of its data comes from there, and each retrain can land somewhere new. DAgger's copies settle down instead (± 2.7 against ± 12.5 at round 5), plausibly because every round adds labels exactly where the newest copy goes.
 
+## Watching it
+
+`--trace` records seed 0's last DAgger copy, the one trained on the expert's 5 episodes and every round's labelled steps, into `runs/bc_dagger_seed0.jsonl`. It opens the [nnviz](../../nnviz/README.md) viewer on it, with the same four stages as [Behaviour cloning](README.md#watching-it). The panel says who played the row being followed, the expert or a copy in some round. The expert labelled every row.
+
+![nnviz on the last DAgger copy, Batch stage at epoch 17: a row from a copy's own episode in round 1, step 228 of 377, with the cart 1.44 right of centre, labelled right by the expert](img/trace-dagger.png)
+
+*Seed 0's last copy at epoch 17, Batch. This row comes from a copy's own episode in round 1 (played by the round-0 copy), at step 228 of an episode that ended at 377, with the cart 1.44 right of centre. In the run shown here, the expert's own 5 episodes never take the cart past 1.23, so behaviour cloning had no row like this. The copies' episodes reached 2.40, the edge of the track. DAgger has the expert's answer here (right), and by this epoch the copy agrees.*
+
 ## How the code fits together
 
 **The comparison.** DAgger is run next to the obvious alternative: give behaviour cloning more of the expert's episodes. Both start from the same copies as `run.py` (the same 5 expert episodes, the same held-out split, the same seeds), so their round 0 is the copy from [Behaviour cloning](README.md#what-happened). In each round, each method gets the same number of new episodes:
@@ -81,14 +90,14 @@ Every step the expert answers for is one label. An expert episode always lasts 5
 **The files.**
 
 - `dagger.py` holds `aggregate`, which joins two recordings and renumbers the second one's episodes to follow the first's, and `dagger`, the loop, which returns every round's copy along with the data it trained on (`Round`).
-- `run_dagger.py` builds the starting data exactly as `run.py` does, runs `dagger` and the more-demos copies for each seed, scores every copy with `score`, prints one table row per round, and writes `results/dagger_run.json`.
+- `run_dagger.py` builds the starting data exactly as `run.py` does, runs `dagger` and the more-demos copies for each seed, scores every copy with `score`, prints one table row per round, and writes `results/dagger_run.json`. `dagger_who` says who played and who labelled each episode, for `--trace`.
 
 ## How it's checked
 
 - **Joining recordings.** `aggregate` keeps the old rows first, renumbers the new episodes by the old recording's episode count (not its row count), joins the returns in order, leaves both inputs alone, and works onto an empty recording.
 - **The loop.** These checks run on a scripted environment whose observations say which episode and step they come from, with stand-in copies that always push the same way and an expert that follows a simple rule. Round 0 trains on the expert's episodes alone. Each round's data starts with the previous round's, row for row. The new rows are exactly the steps the latest copy played, labelled with the expert's rule. The environment only ever receives the copy's actions. Each round's first reset gets its own seed. The expert's weights never change, and nothing it computes is recorded for autograd. Zero rounds never touches the environment.
 - **On CartPole.** With real training, the data grows every round, every label is the expert's, and the same seed gives the same data.
-- **The run script.** `score` matches a replay of the copy's own episodes, and an expert scored against itself never disagrees.
+- **The run script.** `score` matches a replay of the copy's own episodes, and an expert scored against itself never disagrees. `dagger_who` gives one entry per episode of the last round's data: the expert's episodes, then each round's copy episodes, all labelled by the expert.
 - **In the runs.** Round 0 is the same copies as `run.py`, so its numbers match [Behaviour cloning](README.md#what-happened). The expert's own return on the evaluation episodes is the ceiling.
 
 ## Builds on

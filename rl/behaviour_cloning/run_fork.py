@@ -5,6 +5,7 @@ pooled recordings of a left driver and a right driver on a road with a wall acro
     uv run python -m rl.behaviour_cloning.run_fork --views exact     # one view
     uv run python -m rl.behaviour_cloning.run_fork --cartpole        # also the CartPole check (about a minute more)
     uv run python -m rl.behaviour_cloning.run_fork --live            # same, and watch it in your browser
+    uv run python -m rl.behaviour_cloning.run_fork --seeds 1 --trace choice   # step through one head's updates (nnviz)
 
 The recording: the left driver's DEMOS episodes from LEFT_SEED on, then the right driver's DEMOS
 from RIGHT_SEED on (fork.left_driver, fork.right_driver). For every view and every seed, three
@@ -31,6 +32,12 @@ place and get the same wind. These are replays for watching, apart from the scor
 every step the page also gets what the head said: the mean head's number, the choice head's three
 probabilities, or the plan being followed.
 
+--trace HEAD records seed 0's mean or choice head, in the --trace-view view (rounded by default),
+into runs/fork_HEAD_VIEW_seed0.jsonl, one update in every --trace-every (by default the first update
+of every epoch), and opens the nnviz viewer on it (see viz.py). The panel counts the recorded rows
+that look exactly like the one being followed and how they steer. The plan head isn't drawn: nnviz
+draws every output, and it has 81. A traced run writes its results JSON to runs/ instead of results/.
+
 Writes rl/behaviour_cloning/results/fork_run.json.
 """
 
@@ -48,6 +55,7 @@ import rl.behaviour_cloning.dagger as dg
 import rl.behaviour_cloning.expert as expert
 import rl.behaviour_cloning.fork as fk
 import rl.behaviour_cloning.heads as hd
+import rl.behaviour_cloning.viz as viz
 from rl.behaviour_cloning.run_dagger import mean_se
 
 DEMOS = 100            # episodes per driver
@@ -57,6 +65,7 @@ EVAL = 100             # episodes each copy is scored on
 EVAL_SEED = 30_000
 PLAY_SEED = 40_000     # the draws of sample and plan come from PLAY_SEED + seed
 VIEWS = {"exact": hd.as_is, "coarse": fk.coarse}
+SHOWN = {"exact": "exact", "coarse": "rounded"}  # what the README and the live view call each view
 WAYS = ("mean", "argmax", "sample", "plan")
 OUTCOMES = ("home", "wall", "lost", "off road")
 CAUSES = ("switched", "turned back", "too slow")
@@ -128,9 +137,11 @@ def players(nets, view, rng):
             "plan": hd.plan_policy(nets["plan"], view, rng)}
 
 
-def copies(data, view, seed, epochs):
-    """The three heads trained on data, and the four ways to play them."""
-    trained = {h: hd.train(h, data, view, seed, epochs) for h in ("mean", "choice", "plan")}
+def copies(data, view, seed, epochs, trace=None):
+    """The three heads trained on data, and the four ways to play them. trace: None, or a dict with
+    "head" and the trace arguments of heads.train ("trace", "trace_every", "title") for that head."""
+    look = lambda h: {k: v for k, v in trace.items() if k != "head"} if trace and trace["head"] == h else {}
+    trained = {h: hd.train(h, data, view, seed, epochs, **look(h)) for h in ("mean", "choice", "plan")}
     nets = {h: net for h, (net, _) in trained.items()}
     policies = players(nets, view, np.random.default_rng(PLAY_SEED + seed))
     losses = {h: losses[-1] for h, (_, losses) in trained.items()}
@@ -180,13 +191,14 @@ def live_episodes(nets, view, seed, n=LIVE):
     return {"ways": ways, "drivers": drivers}
 
 
-def run_view(data, view, seeds, epochs, n_eval, on_copy=None):
+def run_view(data, view, seeds, epochs, n_eval, on_copy=None, trace=None):
     """Every seed's copies for one view, scored. Returns one dict per way, plus per-seed extras.
-    on_copy(seed, nets), if given, is called with each seed's trained networks."""
+    on_copy(seed, nets), if given, is called with each seed's trained networks. trace, if given, is
+    passed to copies() for seed 0."""
     ways = {w: [] for w in WAYS}
     extras = []
     for seed in range(seeds):
-        nets, policies, losses = copies(data, view, seed, epochs)
+        nets, policies, losses = copies(data, view, seed, epochs, trace if seed == 0 else None)
         for w in WAYS:
             ways[w].append(summarize(fk.drive(policies[w], n_eval, EVAL_SEED)))
         extras.append({"final_loss": losses, "at_turn": at_turn(nets, view)})
@@ -263,8 +275,14 @@ def main():
     ap.add_argument("--cartpole", action="store_true", help="also run the CartPole check")
     ap.add_argument("--live", action="store_true", help="watch the copies drive in your browser")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--trace", choices=viz.HEADS, help="record seed 0's mean or choice head and open the nnviz viewer")
+    ap.add_argument("--trace-view", choices=list(VIEWS), default="coarse", help="the view to trace (default coarse)")
+    ap.add_argument("--trace-every", type=int, default=None,
+                    help="updates between recorded ones (default: the first update of every epoch)")
     args = ap.parse_args()
     views = args.views.split(",")
+    if args.trace and args.trace_view not in views:
+        raise SystemExit(f"--trace-view {args.trace_view} isn't among --views {args.views}")
     if args.cartpole and not expert.PATH.exists():
         raise SystemExit(f"no saved expert at {expert.PATH}; run `uv run python -m rl.behaviour_cloning.expert` first")
 
@@ -286,6 +304,16 @@ def main():
         live.open()
         time.sleep(1.5)
 
+    trace = None
+    if args.trace:
+        from nnviz.server import serve
+        path = pathlib.Path("runs") / f"fork_{args.trace}_{args.trace_view}_seed0.jsonl"
+        path.unlink(missing_ok=True)
+        trace = {"head": args.trace, "trace": path, "trace_every": args.trace_every,
+                 "title": f"Fork, {args.trace} head, {SHOWN[args.trace_view]} view"}
+        print(f"nnviz viewer: {serve(path, port=args.port + 1)}  (records seed 0's {args.trace} head, "
+              f"{SHOWN[args.trace_view]} view)")
+
     results = {}
     for name in views:
         t0 = time.time()
@@ -297,7 +325,8 @@ def main():
                 live.send({"type": "copy", "view": name, "seed": seed, **live_episodes(nets, VIEWS[name], seed)})
                 if seed + 1 < args.seeds:
                     live.send({"type": "training", "view": name, "seed": seed + 1})
-        ways, extras = run_view(data, VIEWS[name], args.seeds, args.epochs, args.eval, on_copy)
+        ways, extras = run_view(data, VIEWS[name], args.seeds, args.epochs, args.eval, on_copy,
+                                trace if name == args.trace_view else None)
         results[name] = {"ways": ways, "extras": extras}
         print(f"\n{name} view ({time.time() - t0:.0f}s): share of episodes home, mean ± 1 SE over "
               f"{args.seeds} copies; then totals over all {args.seeds * args.eval} episodes")
@@ -326,7 +355,8 @@ def main():
             r = cartpole[name]
             print(f"  {name:28s} mean return {np.mean(r):6.1f}, {sum(x == 500 for x in r)} of {len(r)} reach 500")
 
-    out = pathlib.Path(__file__).parent / "results" / "fork_run.json"
+    # a traced run is a look, not a result: keep it out of results/ (runs/ is gitignored)
+    out = (pathlib.Path("runs") if trace else pathlib.Path(__file__).parent / "results") / "fork_run.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps({
         "config": {"views": views, "seeds": args.seeds, "epochs": args.epochs, "eval": args.eval,
@@ -335,13 +365,15 @@ def main():
         "drivers": drivers, "views": results, "cartpole": cartpole,
     }))
     print(f"\nsaved {out}")
+    if trace:
+        print(f"trace saved: {trace['trace']}  (reopen later: uv run python -m nnviz {trace['trace']})")
 
     if live:
-        shown = {"exact": "exact", "coarse": "rounded"}
         live.send({"type": "done", "text": "All copies trained. Share of the scored episodes home, " + "; ".join(
-            f"{shown[name]} view: " + ", ".join(f"{w} {results[name]['ways'][w]['home']:.0%}" for w in WAYS)
+            f"{SHOWN[name]} view: " + ", ".join(f"{w} {results[name]['ways'][w]['home']:.0%}" for w in WAYS)
             for name in views) + f". Saved {out.name}."})
-        input("done. The page stays up until you press Enter here... ")
+    if live or trace:
+        input("done. The pages stay up until you press Enter here... ")
 
 
 if __name__ == "__main__":

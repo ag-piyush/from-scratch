@@ -2,7 +2,7 @@
 
 When a network trains, one step is a lot happening at once: numbers flow forward through the layers, a gradient flows back, and every weight moves a little. Printing tensors doesn't show how those fit together. nnviz is a viewer for exactly one training step of a small network, drawn on one screen you can step through stage by stage.
 
-Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file, and DQN on CartPole uses it to show a single update from the action taken to the weight change.
+Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file. DQN on CartPole uses it to show a single update from the action taken to the weight change, and [behaviour cloning](../rl/behaviour_cloning/README.md#watching-it) uses it to show a classification update, where both outputs get a gradient, and how two drivers' labels pull a [policy head](../rl/behaviour_cloning/multimodality.md#watching-it) in opposite directions.
 
 ![nnviz stepping through one training step of online DQN on CartPole: Act, Env step, Target, Loss, Backprop, Update](docs/viewer.gif)
 
@@ -48,10 +48,13 @@ for step in range(n_steps):
 - `backward` takes a function that computes the loss for **one** sample and runs the model inside it. The tracer gets that sample's gradients with `torch.autograd.grad`, so your training step isn't affected.
 - `update` must come after `optimizer.step()`. With an input, it also shows the output on that input before and after the step.
 - The viewer re-reads the file every 3 seconds, so you can leave it open while training runs.
+- To leave a training loop untouched, drive the tracer from hooks: `begin()` and the stages before the step from an optimizer step pre-hook, `update()` and `save()` from a post-hook, and a forward pre-hook on the model to keep the batch. Behaviour cloning's `viz.py` does this, so its training loop doesn't know it's being watched. If the batch's labels can't be found from its rows, wrap the loss function too, as the fork's heads do.
 
 ## Limits
 
 MLPs only. Hidden layers show their first 8 units (change it with `units=`). The trace stores only the drawn units, plus per-layer norms computed on the full matrices.
+
+Colours and line widths are scaled to the largest value in each layer of the stage on screen, so a gradient of 10⁻⁶ looks as bright as one of 1. Read sizes from the numbers on the outputs and in the panel.
 
 ### Gotcha
 

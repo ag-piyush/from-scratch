@@ -28,6 +28,7 @@ uv run python -m rl.behaviour_cloning.expert                       # once, if th
 uv run python -m rl.behaviour_cloning.run_mixed                    # both weak drivers, 5 seeds
 uv run python -m rl.behaviour_cloning.run_mixed --drivers swing    # one weak driver
 uv run python -m rl.behaviour_cloning.run_mixed --weak 0,1,2,4,8   # more mixes
+uv run python -m rl.behaviour_cloning.run_mixed --drivers lean --weak 1 --keep 1 --seeds 1 --trace   # step through one copy's updates in nnviz
 ```
 
 ## What happened
@@ -68,6 +69,14 @@ Each cell is the mean return ± 1 standard error over five copies, then the rows
 
 The share of the rows hides where the rows sit. Every episode starts with the pole upright near the middle, so every episode adds an opening, however long it lasts. Matching the expert's 2,500 rows takes the lean driver 59 episodes, so in the opening its rows outnumber the expert's, which come from only 5 starts. The rest of its rows sit in the leaning, falling situations that follow, which the expert's episodes rarely visit. That plausibly explains the results above. The copies still match the expert on the expert's own steps, yet replay the lean driver's whole episode from the start. At 80% expert rows, almost every episode goes one of two ways: lost in the opening like the lean driver, or past it and on like the expert. The swing driver needs only 13 episodes for the same rows, and its 200-step episodes spread them out, so it gets far fewer openings. This wasn't measured directly. A check would compare each copy's pushes with each driver's over the first steps of its episodes.
 
+## Watching it
+
+`--trace` records seed 0's copy in the first mix that holds a weak driver's rows into `runs/bc_mixed_seed0.jsonl`. It opens the [nnviz](../../nnviz/README.md) viewer on it, with the same four stages as [Behaviour cloning](README.md#watching-it). Pick the mix with `--drivers`, `--weak` and `--keep`, as in the command above. The panel says who drove the row being followed; each driver's rows are labelled with its own pushes.
+
+![nnviz on a copy trained on the expert and the lean driver, half the rows each, Loss stage at epoch 17: on a lean driver's row the copy gives the label, left, a probability of 1 to five digits, and the row's loss is under one millionth, against a batch mean of 0.224](img/trace-mixed.png)
+
+*The expert and the lean driver, half the rows each, plain behaviour cloning: seed 0's copy at epoch 17, Loss. On this lean-driver row the copy already gives the lean driver's push a probability of 1 to five digits, so the row's loss is under 10⁻⁶, against a batch mean of 0.224. In the run shown here, the trained copy gives the label a mean probability of 0.98 on the lean driver's rows and 0.88 on the expert's, and picks it on 98.8% of the lean rows against 92.6% of the expert's. It fits the lean driver's one-number rule more closely than the expert's pushes.*
+
 ## How the code fits together
 
 **The data.** The expert's part is `run.py`'s recording: the same 5 training episodes and the same 5 held-out episodes. Each weak driver plays its own episodes from seed 5000 on. A mix is the expert's 5 episodes followed by the weak driver's first episodes, as many as it takes for the weak rows to reach a multiple of the expert's 2,500. The default multiples are 0 (the expert alone), 1 (about half the rows each) and 4 (the expert holds a fifth of the rows). A weak driver's bigger mix starts with the same episodes as its smaller one.
@@ -79,7 +88,7 @@ The share of the rows hides where the rows sit. Every episode starts with the po
 **The files.**
 
 - `mixed.py` holds the two weak drivers and `best_episodes`.
-- `run_mixed.py` records each weak driver (`record_rows`), cuts each mix in whole episodes (`first_rows`), filters it and counts the expert's rows (`filtered`), trains and scores every copy, prints one table per weak driver, and writes `results/mixed_run.json`.
+- `run_mixed.py` records each weak driver (`record_rows`), cuts each mix in whole episodes (`first_rows`), filters it and counts the expert's rows (`filtered`), trains and scores every copy, prints one table per weak driver, and writes `results/mixed_run.json`. `who_drove` says who drove each episode of a filtered mix, for `--trace`.
 
 ## How it's checked
 
@@ -92,7 +101,7 @@ The share of the rows hides where the rows sit. Every episode starts with the po
   - A share outside (0, 1], including NaN, is refused, and so is an empty recording.
 
   On CartPole, a mix of short and long episodes, filtered to the long episodes' share of the rows, gives back exactly the long episodes.
-- **The run script.** Recording a number of rows is one rollout, cut after the first episode that reaches it. Taking the first rows takes the fewest whole episodes, and refuses to take more rows than there are. Filtering a mix keeps the same rows as `best_episodes` and counts the expert's rows correctly.
+- **The run script.** Recording a number of rows is one rollout, cut after the first episode that reaches it. Taking the first rows takes the fewest whole episodes, and refuses to take more rows than there are. Filtering a mix keeps the same rows as `best_episodes` and counts the expert's rows correctly. `who_drove` gives one name per episode of the filtered mix, and the episodes it names as the expert's hold exactly the expert rows that `filtered` counts.
 - **In the runs.** With no weak rows, plain behaviour cloning trains `run.py`'s copies, so its number matches [Behaviour cloning](README.md#what-happened). Each weak driver's own return and the expert's are printed beside the tables.
 
 ## Builds on
