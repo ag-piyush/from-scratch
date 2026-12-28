@@ -2,7 +2,7 @@
 
 Reinforcement learning is learning by trial and error. An agent sits in an environment (a grid to walk across, a pole to balance), takes actions, and gets rewards. Nobody tells it the right action; it has to work out which actions pay off in the long run. The central quantity is a value: how much reward a state, or an action taken in a state, leads to from there on. Q-values are the values of state-action pairs.
 
-This folder builds the subject in the order its ideas depend on each other. It starts with small MDPs (Markov decision processes: a set of states and actions, with known probabilities of where each action leads and what it pays) whose rules are known exactly, so values can be computed instead of learned. Then the rules are taken away and the same values are learned from sampled experience. Then the Q table, one number per state and action, is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q* (the optimal Q-values). Behaviour cloning then uses that loop to copy the DQN agent from recordings of it playing.
+This folder builds the subject in the order its ideas depend on each other. It starts with small MDPs (Markov decision processes: a set of states and actions, with known probabilities of where each action leads and what it pays) whose rules are known exactly, so values can be computed instead of learned. Then the rules are taken away and the same values are learned from sampled experience. Then the Q table, one number per state and action, is swapped for a neural network. Beside DQN sits the supervised loop that offline methods like behaviour cloning train with, built on a target that's known exactly: a network fitted to Cliff Walking's Q* (the optimal Q-values). Behaviour cloning then uses that loop to copy the DQN agent from recordings of it playing. REINFORCE drops both the expert and the Q-values: a network that outputs action probabilities learns from the returns of its own episodes.
 
 ## Map
 
@@ -30,11 +30,16 @@ flowchart TD
   subgraph imit["rl/behaviour_cloning"]
     bc["Behaviour cloning 🎥"]
   end
+  subgraph pgr["rl/policy_gradient"]
+    reinforce["REINFORCE 🎥"]
+  end
   ctrl -.->|a network in place of the Q table| dqn
   dp -->|Q* as the targets| qreg
   dqn -->|its Q-network and live view| qreg
   dqn -->|the expert and its live view| bc
   qreg -->|its training loop| bc
+  dqn -->|its network and live view| reinforce
+  bc -.->|cross-entropy, weighted by the return| reinforce
 ```
 
 Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code doesn't. 🎥: something to watch in its README.
@@ -59,3 +64,5 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
   *Checked against:* the exact Q* from value iteration, and tests that the loader serves every row once per epoch, the split never leaks, and a restored checkpoint scores its validation loss again.
 - **[Behaviour cloning](behaviour_cloning/README.md)** 🎥: a network learns to balance the pole by copying the DQN agent from recordings of it playing, with no reward. The copies pick the expert's action 86% of the time on episodes they never saw, yet last 383 steps on average where the expert lasts 500, mostly by drifting off the track; two copies with the same accuracy differ by 41 steps. Asking the expert what it would have done in the copy's own situations (DAgger) lifts that to 497 in five rounds, where three times as many expert episodes reach only 405. Mixed with recordings of a driver that drops the pole after 42 steps, half the rows each, the copies last 45: they play the weak driver, not a blend, and keeping only the best episodes by return brings them back. When two good drivers pass a wall on opposite sides, a copy that outputs one number trained on squared error steers by their average, straight into the wall; one score per choice, played by the most likely, always gets home by copying just one of them, and drawing from it instead loses half the episodes to switching sides, which drawing four steps at a time mostly fixes. The live view plays a copy next to the expert and marks every step where the expert would have chosen differently, and screenshots walk through one training update, where both outputs get a gradient.
   *Checked against:* a scripted environment that pins down what gets recorded, `F.cross_entropy`, and the expert's own return as the ceiling.
+- **[Policy gradients](policy_gradient/README.md)** 🎥: REINFORCE on CartPole. A network that outputs action probabilities plays by itself, drawing every action, and learns with no expert and no Q-values: each action it took is made more likely in proportion to its episode's return. One seed ends up playing all 20 greedy evaluation episodes to 500; another kept the pole up for all 500 steps in five batches in a row and ten updates later was back to about 100. Over five seeds the last batches average 174, where DQN reached 448 with a fifth of the episodes. The same code on a second machine matched step for step for the first 46 to 73 updates, until one episode came out one step longer; after that the runs parted, and one seed ends at 500 on one machine and 120 on the other. The live view replays the policy as it trains, with its chance of pushing right at every step, and draws its learning curve next to DQN's.
+  *Checked against:* a hand-worked update, `F.cross_entropy`, and a scripted environment that pins down what gets recorded, with every update checked against the gradient of the loss on that batch alone.

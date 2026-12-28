@@ -4,7 +4,7 @@
 
 This repo rebuilds pieces of modern machine learning by hand, starting each one from a blank file in PyTorch or NumPy instead of calling the library that already does it. Writing a piece yourself is the quickest way to find out what it really does and where it breaks.
 
-There are two tracks. **Transformers**: attention, the layer that lets models like GPT relate each word to the words before it, and a small GPT built on it that writes fake Shakespeare. **Reinforcement learning**: programs that learn by trial and error which action to take, from tiny grid worlds solved exactly up to a neural network that learns to balance a pole, plus the supervised training loop that offline methods use and behaviour cloning, which learns to balance the pole by copying an expert.
+There are two tracks. **Transformers**: attention, the layer that lets models like GPT relate each word to the words before it, and a small GPT built on it that writes fake Shakespeare. **Reinforcement learning**: programs that learn by trial and error which action to take, from tiny grid worlds solved exactly up to a neural network that learns to balance a pole, plus the supervised training loop that offline methods use, behaviour cloning, which learns to balance the pole by copying an expert, and REINFORCE, which learns it from the returns of its own episodes with no expert at all.
 
 Every piece is tested against a reference: the library version it imitates, a hand-worked example, or a published figure. Pieces build on each other where they can, so the GPT runs on the attention module written here rather than PyTorch's. Each folder's README opens with a plain-English explanation of what the piece is, then how it works, how to run it, what happened when it ran (including one bug or surprise hit along the way), and how it's checked.
 
@@ -24,6 +24,8 @@ flowchart TD
     dqn -->|its Q-network| qreg
     dqn -->|the expert| bc["Behaviour cloning 🎥"]
     qreg -->|its training loop| bc
+    dqn -->|its network| pg["REINFORCE 🎥"]
+    bc -.->|cross-entropy, weighted by the return| pg
   end
 ```
 
@@ -34,7 +36,7 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 | Track | What's inside |
 |---|---|
 | [Transformers](transformer/) | Causal multi-head attention that matches PyTorch's to rounding error, and a tiny GPT built on it that writes fake Shakespeare |
-| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥, a network fitted to Cliff Walking's exact Q* to see what carries over to states it never trained on 🎥, and behaviour cloning, which copies the DQN agent from recordings of it playing 🎥 |
+| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥, a network fitted to Cliff Walking's exact Q* to see what carries over to states it never trained on 🎥, behaviour cloning, which copies the DQN agent from recordings of it playing 🎥, and REINFORCE, which learns from the returns of its own episodes 🎥 |
 
 ## Good first stops
 
@@ -44,6 +46,7 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 - [Why a network with one-hot inputs gets every unseen state wrong, and (row, column) inputs don't](rl/q_regression/README.md)
 - [Why a copy that picks the expert's action 86% of the time still runs off the track](rl/behaviour_cloning/README.md)
 - [Why a training step can raise the loss on the very batch it trained on](rl/behaviour_cloning/README.md#watching-it)
+- [Same code, same seeds, two machines: one seed holds the pole for 500 steps on one and 120 on the other](rl/policy_gradient/README.md#gotcha)
 
 ## Tools
 

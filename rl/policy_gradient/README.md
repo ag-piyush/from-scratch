@@ -42,7 +42,49 @@ uv run python -m rl.policy_gradient.run_reinforce --batch 20                # 20
 uv run python -m rl.policy_gradient.run_reinforce --live                    # same, watched in your browser
 ```
 
+## What happened
+
+REINFORCE learns to balance the pole from its own trials, with no expert and no Q-values, but not reliably, and it doesn't hold on to what it learns. After 1,500 episodes each, one seed plays all 20 of its evaluation episodes to the full 500 steps by always taking its likelier push. Another never averaged more than 100 steps in a batch. A third kept the pole up for all 500 steps in every episode of five batches in a row, and ten updates later its batches averaged about 100, where they stayed.
+
+![Five small charts, one per seed, of the mean return of each batch against episodes played, beside DQN's curve over its 300 episodes, and a bar chart of each seed's last-10-batch return next to its greedy score](img/reinforce.png)
+
+Each seed trained for 150 updates of 10 episodes, with Adam at learning rate 0.01 (`results/reinforce_run.json`):
+
+| Seed | Last 10 batches (drawing) | Greedy, 20 new episodes | Greedy episodes that reach 500 | Best batch | Steps played |
+|---|---|---|---|---|---|
+| 0 | 101.4 | 103.7 | 0 of 20 | 500, updates 124 to 128 | 214,429 |
+| 1 | 36.5 | 31.9 | 0 of 20 | 100, update 80 | 80,891 |
+| 2 | 250.1 | 407.7 | 9 of 20 | 420, update 84 | 211,901 |
+| 3 | 363.7 | 500.0 | 20 of 20 | 500, update 103 | 348,540 |
+| 4 | 119.5 | 121.8 | 0 of 20 | 309, update 74 | 108,547 |
+
+Over the five seeds: last 10 batches 174.2 ± 58.7, greedy 233.0 ± 92.6 (mean ± 1 standard error). A policy that pushes at random lasts about 22 steps.
+
+- **It learns from the score alone.** Every seed starts near 22 steps and ends above it, and seed 3 ends up playing perfectly when it takes its likelier push.
+- **It doesn't keep what it learns.** Seed 0's batches at updates 124 to 128 were perfect, all 50 episodes at 500; by update 137 they averaged 120, and they stayed around 100 to the end. Seed 2 climbed to 420 at update 84 and fell to 20 by update 99 before climbing back to about 300. Seed 4 reached 309 at update 74, then sat between 32 and 47 for some 40 updates.
+- **Drawing costs points once it has learned something.** Taking its likelier push every time beats drawing for seed 2 (408 against 250) and seed 3 (500 against 364). Where it learned little, seeds 0, 1 and 4, the two scores are about the same.
+- **It needs far more play than DQN.** Its 1,500 episodes per seed are 81,000 to 349,000 steps, for an average of 174. DQN with a target network averaged 448 over its last 50 episodes after 300 episodes, 42,000 to 60,000 steps. REINFORCE uses each episode for one update and drops it, while DQN's replay buffer reuses every step many times. In updates it's the other way round: REINFORCE made 150, DQN about 50,000.
+
+### Gotcha
+
+Same code, same seeds, two machines, two different results. The run above was on a Mac. On a Linux machine, the same code with the same seeds matched it exactly for the first 46 to 73 updates of every seed, and for all 150 of seed 1. Then a single episode came out one step different (seed 4 at update 74: 438 steps on one machine, 439 on the other), and from there each run went its own way:
+
+| Seed | Last 10 batches, Mac | Last 10 batches, Linux |
+|---|---|---|
+| 0 | 101.4 | 215.8 |
+| 1 | 36.5 | 36.5 |
+| 2 | 250.1 | 49.5 |
+| 3 | 363.7 | 470.8 |
+| 4 | 119.5 | 500.0 |
+| Mean ± 1 SE | 174.2 ± 58.7 | 254.5 ± 99.5 |
+
+Seed 4 holds the pole for 500 steps on one machine and 120 on the other. Nothing differs but the machine, so the difference can only be rounding in the last bits of the arithmetic. It's enough here because every update is a big, noisy step, and the next batch is played by whatever policy that step leaves. One seed says almost nothing about how well REINFORCE works, and even the five-seed mean moved from 174 to 254.
+
 ## Watching it
+
+![The live view at the end of a five-seed run: seed 4's policy balancing the pole, the strip of its chance of pushing right at every step, the learning curves next to DQN's, how sure the policy is after each update, and drawing against greedy per seed](img/live.png)
+
+*The page at the end of a run on the Linux machine from the gotcha, so its curves and bars are that run's, not the table's. The replay is seed 4 after 140 updates, 18 steps into an episode it plays to 500. Its chance of pushing right flips between nearly 0 and nearly 1 almost every step, which is how it balances, and it drew its less likely push at 57 of the 500 steps.*
 
 `--live` opens a page in your browser (http://127.0.0.1:8765/) that fills in as the policy trains:
 

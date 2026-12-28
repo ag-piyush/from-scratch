@@ -155,7 +155,7 @@ function sure(){const c=suc,x=sux,w=c.width,h=c.height;if(!w)return;const M={L:3
   const X=i=>M.L+i/n*(w-M.L-M.R),Y=v=>h-M.B-(Math.max(.5,Math.min(1,v))-.5)/.5*(h-M.B-M.T);
   axes(c,x,M,[[.5,Y(.5)],[.75,Y(.75)],[1,Y(1)]].map(([v,y])=>[v.toFixed(2),y]),'','update');
   Object.keys(SURE).forEach(s=>{const now=cur&&String(cur.seed)===s;line(x,SURE[s],X,Y,now?'#e0582b':'#6d5fd6',now?2:1.2,now?1:.5)})}
-function greedy(){const c=grc,x=grx,w=c.width,h=c.height;if(!w)return;const M={L:34*dpr,B:22*dpr,T:10*dpr,R:10*dpr},n=cfg?cfg.seeds:5;
+function greedy(){const c=grc,x=grx,w=c.width,h=c.height;if(!w)return;const M={L:34*dpr,B:22*dpr,T:22*dpr,R:10*dpr},n=cfg?cfg.seeds:5;
   const Y=v=>h-M.B-Math.min(500,v)/500*(h-M.B-M.T),bw=(w-M.L-M.R)/n;
   axes(c,x,M,[0,250,500].map(v=>[v,Y(v)]),'','');
   for(let s=0;s<n;s++){const r=RE[s]||[],l10=r.slice(-10),dr=l10.length?l10.reduce((a,p)=>a+p.ret,0)/l10.length:null,g=GREEDY[s];const x0=M.L+s*bw+bw*.18,bww=bw*.3;
