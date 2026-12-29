@@ -96,16 +96,46 @@ const signed = (v) => (v > 0 ? "+" : "") + fmt(v);
 
 let header = null, records = [], ri = 0, si = 0, timer = null, lastText = "";
 
+// a column holds "units" (one number each) or "maps" (one 2D feature map per channel, from a conv layer)
+const kind = (k) => (header.kinds || [])[k] || "units";
+const hasMaps = () => (header.kinds || []).includes("maps");
+
 // ---------- network ----------
 function layout() {
-  const n = header.shown.length, X = [], Y = [];
+  const n = header.shown.length, X = [], Y = [], T = [];
   for (let k = 0; k < n; k++) {
     X.push(Math.round(170 + k * (530 / (n - 1 || 1))));
     const m = header.shown[k].length, sp = m === 1 ? 0 : Math.min(132, 322 / (m - 1));
     Y.push(Array.from({ length: m }, (_, i) => Math.round(224 + (i - (m - 1) / 2) * sp)));
+    T.push(kind(k) !== "maps" ? 0 : m === 1 ? 76 : Math.max(22, Math.min(56, Math.floor(sp - 8))));   // tile size
   }
-  return { X, Y };
+  return { X, Y, T };
 }
+
+// one feature map as a pixelated image: brighter = larger |value|, scaled to mx (the column's largest)
+const RGB = { act: [10, 132, 255], grad: [255, 159, 10] }, TILE_BG = [28, 28, 30];
+function mapURL(map, rgb, mx) {
+  const h = map.length, w = map[0].length, cv = document.createElement("canvas");
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const a = (mx > 0 ? Math.min(1, Math.abs(map[y][x]) / mx) : 0) ** 0.8, p = (y * w + x) * 4;
+    for (let c = 0; c < 3; c++) img.data[p + c] = Math.round(TILE_BG[c] + (rgb[c] - TILE_BG[c]) * a);
+    img.data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv.toDataURL();
+}
+function tileBox(cx, cy, T, map) {
+  const h = map ? map.length : 1, w = map ? map[0].length : 1, s = T / Math.max(h, w);
+  return { x: cx - (w * s) / 2, y: cy - (h * s) / 2, w: w * s, h: h * s };
+}
+function tile(cx, cy, T, map, rgb, mx) {
+  const b = tileBox(cx, cy, T, map), xy = `x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.w.toFixed(1)}" height="${b.h.toFixed(1)}"`;
+  return `<image href="${mapURL(map, rgb, mx)}" ${xy} preserveAspectRatio="none" style="image-rendering:pixelated"/>` +
+         `<rect ${xy} fill="none" stroke="rgba(235,235,245,0.3)" stroke-width="1"/>`;
+}
+const absMax = (maps) => maps.reduce((m, map) => map.reduce((m2, line) => line.reduce((m3, v) => Math.max(m3, Math.abs(v)), m2), m), 1e-12);
 
 function edgePaths(X, Y, mats, colorOf, maxW = 3.2) {
   // mats[k][o][i]: value on the edge from shown unit i (column k) to shown unit o (column k+1)
@@ -129,13 +159,14 @@ function edgePaths(X, Y, mats, colorOf, maxW = 3.2) {
 }
 
 function drawNet(st, fallbackActs) {
-  const { X, Y } = layout(), last = X.length - 1;
+  const { X, Y, T } = layout(), last = X.length - 1;
   const acts = st.acts || fallbackActs;
   let edges = "", nodes = "", labels = "";
   const mode = st.mode;
 
   if (mode === "forward" && acts) {
-    const contrib = st.w.map((m, k) => m.map((r) => r.map((w, i) => w * acts[k][i])));
+    // a trace with feature maps carries each input's contribution ("flow"); for units it is weight times activation
+    const contrib = st.flow || st.w.map((m, k) => m.map((r) => r.map((w, i) => w * acts[k][i])));
     edges = edgePaths(X, Y, contrib, () => C.act, 2.6);
   } else if (mode === "backward") {
     edges = edgePaths(X, Y, st.g_w, () => C.grad);
@@ -147,6 +178,21 @@ function drawNet(st, fallbackActs) {
   }
 
   for (let k = 0; k <= last; k++) {
+    if (kind(k) === "maps") {
+      // the backward pass shows each map's gradient at every position; other stages show the activations
+      const g = mode === "backward" && k > 0 ? st.g_unit[k] : null, src = g || (acts ? acts[k] : null);
+      const mx = src ? absMax(src) : 1;
+      Y[k].forEach((y, j) => {
+        // a map that is zero everywhere in the forward pass is off, like a ReLU unit, in every stage
+        const map = src ? src[j] : null, am = acts ? acts[k][j] : null;
+        const off = am && k > 0 && am.every((line) => line.every((v) => v === 0));
+        if (map && !off) { nodes += tile(X[k], y, T[k], map, g ? RGB.grad : RGB.act, mx); return; }
+        const b = tileBox(X[k], y, T[k], map);
+        nodes += `<rect x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.w.toFixed(1)}" height="${b.h.toFixed(1)}" ` +
+                 (off ? `fill="#000" stroke="rgba(235,235,245,0.35)" stroke-width="1" stroke-dasharray="2.5 3"/>` : `fill="#1C1C1E"/>`);
+      });
+      continue;
+    }
     const a = acts ? acts[k] : null;
     const mx = a ? Math.max(...a.map(Math.abs), 1e-12) : 1;
     const g = mode === "backward" ? st.g_unit[k] : null;
@@ -171,6 +217,10 @@ function drawNet(st, fallbackActs) {
   // input labels
   Y[0].forEach((y, j) => {
     const name = header.input_names[header.shown[0][j]] ?? "";
+    if (kind(0) === "maps") {
+      labels += `<text x="${X[0] - T[0] / 2 - 14}" y="${y + 5}" text-anchor="end" font-size="14" fill="${C.label}">${esc(name)}</text>`;
+      return;
+    }
     labels += `<text x="${X[0] - 30}" y="${y - 3}" text-anchor="end" font-size="14" fill="${C.label}">${esc(name)}</text>`;
     if (acts) labels += `<text x="${X[0] - 30}" y="${y + 14}" text-anchor="end" font-size="13" fill="${C.label2}" class="num">${fmt(acts[0][j])}</text>`;
   });
@@ -198,11 +248,23 @@ const dot = (bg, extra = "") => `<span aria-hidden="true" style="width:10px;heig
 const ring = (col) => `<span aria-hidden="true" style="width:8px;height:8px;border-radius:6px;border:2px solid ${col}"></span>`;
 const line = (col) => `<span aria-hidden="true" style="width:16px;height:3px;border-radius:2px;background:${col}"></span>`;
 const offDot = `<span aria-hidden="true" style="width:9px;height:9px;border-radius:6px;border:1px dashed rgba(235,235,245,0.5)"></span>`;
+const sq = (col) => `<span aria-hidden="true" style="width:10px;height:10px;border-radius:2px;background:${col}"></span>`;
 const LEGEND = {
   forward: [[dot(C.act), "Activation"], [line(C.act), "Signal along a weight"], [offDot, "Unit off"]],
   backward: [[dot(C.act), "Activation"], [ring(C.grad), "Gradient"], [offDot, "Unit off"]],
   update: [[line(C.up), "Weight went up"], [line(C.down), "Weight went down"]],
   none: [],
+};
+function legend(mode) {
+  if (!hasMaps()) return LEGEND[mode];
+  const L = LEGEND[mode].map(([sw, t]) => [sw, t === "Unit off" ? "Unit or map off" : t]);
+  return { forward: [[sq(C.act), "Feature map"], ...L], backward: [[sq(C.grad), "Gradient on a map"], ...L] }[mode] || L;
+}
+// with feature maps, a line from a map stands for a block of weights (a kernel, or the weights one map feeds a unit)
+const MAP_FOOT = {
+  forward: "A line from a feature map carries what the map adds to the next layer: averaged over an output map's positions, summed over its own into a unit.",
+  backward: "Map tiles show the gradient at every position. A line from a map stands for a whole kernel or block of weights, drawn by the size of its gradient.",
+  update: "A line from a map stands for a whole kernel or block of weights, coloured by the net change of its weights.",
 };
 
 function metaText(rec) {
@@ -230,7 +292,7 @@ function render() {
   $("sname").textContent = st.name;
   $("snote").textContent = st.note || "";
   $("snote").hidden = !st.note;
-  $("legend").innerHTML = LEGEND[st.mode].map(([sw, t]) => `<span>${sw}${t}</span>`).join("");
+  $("legend").innerHTML = legend(st.mode).map(([sw, t]) => `<span>${sw}${t}</span>`).join("");
 
   // an update stage without its own input borrows the nearest earlier stage's activations;
   // an info stage draws the bare network, since earlier numbers may belong to another input
@@ -238,8 +300,14 @@ function render() {
   if (st.mode === "update") for (let i = si; i >= 0 && !fallback; i--) fallback = rec.stages[i].acts || null;
   $("net").innerHTML = drawNet(st, fallback);
 
-  const cut = header.sizes.slice(1, -1).some((n, k) => header.shown[k + 1].length < n);
-  $("foot").textContent = cut ? `Showing ${header.shown[1].length} of ${header.sizes[1]} units in each hidden layer.` : "";
+  if (!hasMaps()) {
+    const cut = header.sizes.slice(1, -1).some((n, k) => header.shown[k + 1].length < n);
+    $("foot").textContent = cut ? `Showing ${header.shown[1].length} of ${header.sizes[1]} units in each hidden layer.` : "";
+  } else {
+    const cuts = header.sizes.map((n, k) => [header.shown[k].length, n, k]).filter(([m, n]) => m < n)
+      .map(([m, n, k]) => `${m} of ${n} ${kind(k) === "maps" ? "feature maps" : "units"} in ${header.layer_names[k] ?? "column " + (k + 1)}`);
+    $("foot").textContent = [cuts.length ? `Showing ${cuts.join(", ")}.` : "", MAP_FOOT[st.mode] || ""].filter(Boolean).join(" ");
+  }
 
   const groups = [...(st.groups || [])];
   if (st.mode === "update" && st.out_before) {

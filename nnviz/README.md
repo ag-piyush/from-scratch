@@ -2,7 +2,7 @@
 
 When a network trains, one step is a lot happening at once: numbers flow forward through the layers, a gradient flows back, and every weight moves a little. Printing tensors doesn't show how those fit together. nnviz is a viewer for exactly one training step of a small network, drawn on one screen you can step through stage by stage.
 
-Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file. DQN on CartPole uses it to show a single update from the action taken to the weight change, and [behaviour cloning](../rl/behaviour_cloning/README.md#watching-it) uses it to show a classification update, where both outputs get a gradient, and how two drivers' labels pull a [policy head](../rl/behaviour_cloning/multimodality.md#watching-it) in opposite directions.
+Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file. DQN on CartPole uses it to show a single update from the action taken to the weight change, and [behaviour cloning](../rl/behaviour_cloning/README.md#watching-it) uses it to show a classification update, where both outputs get a gradient, and how two drivers' labels pull a [policy head](../rl/behaviour_cloning/multimodality.md#watching-it) in opposite directions. It also draws small CNNs, with each conv layer's output as [feature maps](#feature-maps).
 
 ![nnviz stepping through one training step of online DQN on CartPole: Act, Env step, Target, Loss, Backprop, Update](docs/viewer.gif)
 
@@ -10,13 +10,16 @@ Every N steps it records the stages you name (a forward pass, one sample's backw
 
 ## The idea
 
-A viewer for one training step of a small network. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`). You call the tracer inside your own training loop; it records the stages to a JSONL file, and the viewer draws them.
+A viewer for one training step of a small network. Works with MLPs (any model built from `nn.Linear` layers in a row, such as `rl/dqn/q_net.py`) and small CNNs (`nn.Conv2d` layers in a row, then `nn.Linear` ones). You call the tracer inside your own training loop; it records the stages to a JSONL file, and the viewer draws them.
 
 ## Try it
 
 ```bash
 uv run python -m nnviz.demo                     # a small MLP regression, writes runs/nnviz_demo.jsonl
 uv run python -m nnviz runs/nnviz_demo.jsonl    # opens the viewer at http://127.0.0.1:8766 (next free port if busy)
+
+uv run python -m nnviz.demo_cnn                 # a small CNN telling vertical bars from horizontal ones
+uv run python -m nnviz runs/nnviz_demo_cnn.jsonl
 ```
 
 ## Using it in a training loop
@@ -50,9 +53,27 @@ for step in range(n_steps):
 - The viewer re-reads the file every 3 seconds, so you can leave it open while training runs.
 - To leave a training loop untouched, drive the tracer from hooks: `begin()` and the stages before the step from an optimizer step pre-hook, `update()` and `save()` from a post-hook, and a forward pre-hook on the model to keep the batch. Behaviour cloning's `viz.py` does this, so its training loop doesn't know it's being watched. If the batch's labels can't be found from its rows, wrap the loss function too, as the fork's heads do.
 
+## Feature maps
+
+A conv layer's output is a stack of 2D maps, one per channel, so nnviz draws each as a small image instead of a circle. The CNN demo learns whether a noisy 16 × 16 image holds a vertical bar or a horizontal one: two conv layers, each followed by ReLU and 2 × 2 max pooling, then two linear layers.
+
+![nnviz Forward stage of the CNN demo: the input image with a vertical bar, 4 feature maps after the first conv layer, 8 after the second, then the dense units and the two logits](docs/cnn-forward.png)
+
+*Forward pass at step 60, still learning: the image has a vertical bar, and several maps light up along it. A tile shows each value's size, not its sign, scaled to the largest in its column, like units.*
+
+![nnviz Backprop stage of the CNN demo: the same network with each map showing its gradient in orange, mostly empty](docs/cnn-backprop.png)
+
+*Backprop for the same image. Max pooling passes each 2 × 2 window's gradient to the one pixel that won it, and ReLU stops it wherever the conv output was negative, so only 23 of the 256 pixels in the first conv layer's first map get any gradient.*
+
+What a map column shows:
+
+- **Activations** are the maps as the next layer receives them, after ReLU and pooling. Into a linear layer they arrive flattened; nnviz takes their shape from the model's `nn.Flatten`.
+- **Gradients** (Backprop) are at the conv layer's output, before ReLU and pooling, like the gradient at a unit. So a gradient tile can be finer than its activation tile: 16 × 16 against 8 × 8 in the first conv layer above.
+- **Lines** from a map stand for a whole block of weights: one kernel, or all the weights one map feeds a unit. In a forward pass a line carries that map's contribution, averaged over the output map's positions (summed over its own positions when it feeds a unit), so the lines into a conv map, plus its bias, add up to that map's mean before ReLU. In Backprop a line is the size (L2 norm) of the block's gradient, and in an update its weights' net change.
+
 ## Limits
 
-MLPs only. Hidden layers show their first 8 units (change it with `units=`). The trace stores only the drawn units, plus per-layer norms computed on the full matrices.
+MLPs and small CNNs: `nn.Conv2d` layers (with `groups=1`) in a row, then `nn.Linear` layers, ending in a linear layer, with activations, pooling and a flatten between them. A model with skip connections, attention or recurrence isn't a single chain of layers, so nnviz can't draw it. Hidden layers show their first 8 units, and conv columns their first 8 feature maps (change both with `units=`). The trace stores only what's drawn, plus per-layer norms computed on the full matrices.
 
 Colours and line widths are scaled to the largest value in each layer of the stage on screen, so a gradient of 10⁻⁶ looks as bright as one of 1. Read sizes from the numbers on the outputs and in the panel.
 
@@ -62,4 +83,4 @@ The gradient training uses is the batch mean, but the screen follows one sample.
 
 ## How it's checked
 
-Every number on the screen is checked against plain PyTorch on the same model (activations, one sample's gradients, weight changes), and tracing never changes training: `uv run pytest nnviz`.
+Every number on the screen is checked against plain PyTorch on the same model (activations, one sample's gradients, weight changes, and for a CNN each map and each kernel's summary), and tracing never changes training: `uv run pytest nnviz`.

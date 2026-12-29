@@ -7,6 +7,7 @@ import json
 
 import pytest
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from nnviz.tracer import Tracer
@@ -71,6 +72,7 @@ def test_forward_matches_manual(setup):
     assert close(st["acts"][0], x[5]) and close(st["acts"][1], h1) and close(st["acts"][2], h2)
     assert close(st["acts"][3], l3(h2))
     assert close(st["w"][1], l2.weight)
+    assert "flow" not in st                     # MLP traces stay as they were; the viewer works out w * a
 
 
 def test_forward_can_draw_another_network_of_the_same_shape(setup):
@@ -165,3 +167,215 @@ def test_side_panel_values_are_formatted(setup):
     rec = tr.begin(0)
     rec.info("I", groups={"TD target": {"y": torch.tensor(41.9563), "done": False, "update": 47213}})
     assert rec.stages[0]["groups"] == [{"title": "TD target", "rows": [["y", "41.956"], ["done", "No"], ["update", "47,213"]]}]
+
+
+# ---- small CNNs: conv layers drawn as feature maps --------------------------------------------
+
+def cnn(seed=0):
+    torch.manual_seed(seed)
+    return nn.Sequential(
+        nn.Conv2d(1, 3, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),      # (1, 8, 8) -> (3, 4, 4)
+        nn.Conv2d(3, 4, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),      # -> (4, 2, 2)
+        nn.Flatten(), nn.Linear(16, 5), nn.ReLU(), nn.Linear(5, 2))
+
+
+@pytest.fixture
+def cnn_setup(tmp_path):
+    model = cnn()
+    tr = Tracer(model, tmp_path / "t.jsonl", every=10, units=8)       # every map and unit is drawn
+    x = torch.randn(6, 1, 8, 8)
+    y = torch.tensor([0, 1, 1, 0, 1, 0])
+    return model, tr, x, y, tmp_path / "t.jsonl"
+
+
+def by_hand(model, x):
+    """The CNN's forward pass written out: every layer's output z and every activation."""
+    c1, c2, l1, l2 = model[0], model[3], model[7], model[9]
+    z1 = c1(x); a1 = F.max_pool2d(torch.relu(z1), 2)
+    z2 = c2(a1); a2 = F.max_pool2d(torch.relu(z2), 2)
+    z3 = l1(a2.flatten(1)); a3 = torch.relu(z3)
+    return (z1, z2, z3, l2(a3)), (x, a1, a2, a3)
+
+
+def test_cnn_header_says_which_columns_are_maps(cnn_setup):
+    *_, path = cnn_setup
+    header, _ = read(path)
+    assert header["kinds"] == ["maps", "maps", "maps", "units", "units"]
+    assert header["sizes"] == [1, 3, 4, 5, 2]
+
+
+def test_mlp_header_has_only_unit_columns(setup):
+    *_, path = setup
+    assert read(path)[0]["kinds"] == ["units"] * 4
+
+
+def test_cnn_forward_draws_each_map_as_the_next_layer_sees_it(cnn_setup):
+    model, tr, x, _, path = cnn_setup
+    rec = tr.begin(0)
+    rec.forward("F", x, row=4)
+    rec.save()
+    st = read(path)[1][0]["stages"][0]
+    (*_, out), (x0, a1, a2, a3) = by_hand(model, x[4:5])
+    assert close(st["acts"][0], x0[0]) and close(st["acts"][1], a1[0])     # after ReLU and pooling
+    assert close(st["acts"][2], a2[0])          # reached the Linear flattened, drawn as 4 maps of 2 x 2
+    assert close(st["acts"][3], a3[0]) and close(st["acts"][4], out[0])
+
+
+def test_cnn_forward_accepts_a_single_image(cnn_setup):
+    model, tr, x, _, path = cnn_setup
+    rec = tr.begin(0)
+    rec.forward("F", x[2])
+    assert close(rec.stages[0]["acts"][1], by_hand(model, x[2:3])[1][1][0])
+
+
+def test_flow_is_each_input_maps_share_of_the_output(cnn_setup):
+    """Summed over the input maps, plus the bias, the flow into a conv map is that map's mean
+    (into a unit, the unit's value); between units it's weight times activation."""
+    model, tr, x, _, path = cnn_setup
+    rec = tr.begin(0)
+    rec.forward("F", x, row=1)
+    flow = rec.stages[0]["flow"]
+    (z1, z2, z3, _), (x0, a1, a2, a3) = by_hand(model, x[1:2])
+    c1, c2, l1, l2 = model[0], model[3], model[7], model[9]
+    assert close([sum(r) for r in flow[0]], z1[0].mean((1, 2)) - c1.bias)
+    assert close([sum(r) for r in flow[1]], z2[0].mean((1, 2)) - c2.bias)
+    assert close([sum(r) for r in flow[2]], z3[0] - l1.bias)
+    assert close(flow[1][2][0], F.conv2d(a1[:, :1], c2.weight[2:3, :1], padding=1).mean())
+    assert close(flow[3], l2.weight * a3[0])
+
+
+def test_cnn_backward_matches_a_plain_backward(cnn_setup):
+    model, tr, x, y, path = cnn_setup
+    i = 3
+    rec = tr.begin(0)
+    rec.backward("B", lambda: F.cross_entropy(model(x[i:i + 1]), y[i:i + 1]))
+    rec.save()
+    assert all(p.grad is None for p in model.parameters())
+    st = read(path)[1][0]["stages"][0]
+
+    ref = cnn()
+    zs, _ = by_hand(ref, x[i:i + 1])
+    for z in zs:
+        z.retain_grad()
+    F.cross_entropy(zs[-1], y[i:i + 1]).backward()
+    for k, z in enumerate(zs):                  # gradient at each layer's output, before ReLU and pooling
+        assert close(st["g_unit"][k + 1], z.grad[0])
+    c1, c2, l1, l2 = ref[0], ref[3], ref[7], ref[9]
+    assert close(st["g_w"][0], c1.weight.grad.flatten(2).norm(dim=-1))   # one number per kernel
+    assert close(st["g_w"][1], c2.weight.grad.flatten(2).norm(dim=-1))
+    assert close(st["g_w"][2], l1.weight.grad.reshape(5, 4, 4).norm(dim=-1))   # per input map's block
+    assert close(st["g_w"][3], l2.weight.grad)
+
+
+def test_cnn_update_draws_each_kernels_net_change(cnn_setup):
+    model, tr, x, y, path = cnn_setup
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    before = [model[j].weight.detach().clone() for j in (0, 3, 7, 9)]
+    out_before = model(x[2:3])[0].detach()
+    rec = tr.begin(0)
+    F.cross_entropy(model(x), y).backward()
+    opt.step()
+    rec.update("U", x[2])
+    rec.save()
+    st = read(path)[1][0]["stages"][0]
+    d = [model[j].weight.detach() - b for j, b in zip((0, 3, 7, 9), before)]
+    assert close(st["dw"][0], d[0].sum((2, 3))) and close(st["dw"][1], d[1].sum((2, 3)))
+    assert close(st["dw"][2], d[2].reshape(5, 4, 4).sum(-1)) and close(st["dw"][3], d[3])
+    assert close(st["out_before"], out_before) and close(st["out_after"], model(x[2:3])[0].detach())
+
+
+def test_tracing_a_cnn_changes_nothing(tmp_path):
+    def train(trace):
+        model = cnn()
+        opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+        tr = Tracer(model, tmp_path / "t.jsonl", every=2) if trace else None
+        torch.manual_seed(5)
+        for step in range(6):
+            x, y = torch.randn(8, 1, 8, 8), torch.randint(0, 2, (8,))
+            rec = tr.begin(step) if tr else None
+            if rec:
+                rec.forward("F", x, row=1)
+                rec.backward("B", lambda: F.cross_entropy(model(x[1:2]), y[1:2]))
+            opt.zero_grad()
+            F.cross_entropy(model(x), y).backward()
+            opt.step()
+            if rec:
+                rec.update("U", x[1])
+                rec.save()
+        return model
+
+    a, b = train(False), train(True)
+    assert all(torch.equal(p, q) for p, q in zip(a.parameters(), b.parameters()))
+
+
+def test_maps_shape_without_an_nn_flatten(tmp_path):
+    """Functional pooling and flattening: the maps' shape comes from the conv output when the sizes
+    match, and is taken as square otherwise."""
+    class Plain(nn.Module):
+        def __init__(self, pool):
+            super().__init__()
+            self.pool, self.conv, self.fc = pool, nn.Conv2d(1, 2, 3, padding=1), nn.Linear(2 * (16 if pool else 64), 3)
+
+        def forward(self, x):
+            h = torch.relu(self.conv(x))
+            return self.fc((F.max_pool2d(h, 2) if self.pool else h).flatten(1))
+
+    x = torch.randn(1, 1, 8, 8)
+    for pool, side in ((False, 8), (True, 4)):
+        model = Plain(pool)
+        rec = Tracer(model, tmp_path / "t.jsonl").begin(0)
+        rec.forward("F", x)
+        maps = rec.stages[0]["acts"][1]
+        assert len(maps) == 2 and len(maps[0]) == side and len(maps[0][0]) == side
+
+
+def test_only_the_first_maps_are_drawn(tmp_path):
+    tr = Tracer(cnn(), tmp_path / "t.jsonl", units=2)
+    assert tr.shown == [[0], [0, 1], [0, 1], [0, 1], [0, 1]]
+    rec = tr.begin(0)
+    rec.forward("F", torch.randn(1, 8, 8))
+    st = rec.stages[0]
+    assert [len(a) for a in st["acts"]] == [1, 2, 2, 2, 2]
+    assert [len(f) for f in st["flow"]] == [2, 2, 2, 2] and len(st["flow"][0][0]) == 1
+
+
+def test_input_channels_are_capped_too(tmp_path):
+    model = nn.Sequential(nn.Conv2d(3, 4, 3), nn.ReLU(), nn.Flatten(), nn.Linear(4 * 4 * 4, 2))
+    assert Tracer(model, tmp_path / "t.jsonl", units=2).shown[0] == [0, 1]
+
+
+def test_rectangular_maps_take_their_shape_from_the_flatten(tmp_path):
+    model = cnn()
+    model[7] = nn.Linear(4 * 2 * 3, 5)          # 8 x 12 images pool down to 2 x 3 maps
+    rec = Tracer(model, tmp_path / "t.jsonl").begin(0)
+    x = torch.randn(1, 1, 8, 12)
+    rec.forward("F", x)
+    _, (_, _, a2, _) = by_hand(model, x)
+    assert close(rec.stages[0]["acts"][2], a2[0])
+
+
+def test_cnn_forward_can_draw_another_network_of_the_same_shape(cnn_setup):
+    model, tr, x, _, path = cnn_setup
+    other = cnn(seed=1)
+    rec = tr.begin(0)
+    rec.forward("Other", x, row=0, model=other)
+    st = rec.stages[0]
+    _, (_, a1, a2, _) = by_hand(other, x[0:1])
+    assert close(st["acts"][1], a1[0]) and close(st["acts"][2], a2[0])
+    assert all(not m._forward_hooks for m in other.modules())
+    with pytest.raises(ValueError, match="layer sizes"):
+        rec.forward("Other", x, model=nn.Sequential(nn.Conv2d(1, 3, 5, padding=2), nn.ReLU(), nn.MaxPool2d(2),
+                                                     nn.Conv2d(3, 4, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+                                                     nn.Flatten(), nn.Linear(16, 5), nn.ReLU(), nn.Linear(5, 2)))
+
+
+@pytest.mark.parametrize("model, match", [
+    (nn.Sequential(nn.Conv2d(2, 4, 3, groups=2), nn.Flatten(), nn.Linear(4, 2)), "groups"),
+    (nn.Sequential(nn.Linear(4, 16), nn.Unflatten(1, (1, 4, 4)), nn.Conv2d(1, 2, 3)), "last layer"),
+    (nn.Sequential(nn.Linear(4, 16), nn.Unflatten(1, (1, 4, 4)), nn.Conv2d(1, 2, 3), nn.Flatten(), nn.Linear(8, 2)),
+     "before"),
+    (nn.Sequential(nn.Conv2d(1, 3, 3), nn.Conv2d(4, 2, 3), nn.Flatten(), nn.Linear(2, 2)), "in order"),
+])
+def test_layouts_it_cannot_draw_are_refused(tmp_path, model, match):
+    with pytest.raises(ValueError, match=match):
+        Tracer(model, tmp_path / "t.jsonl")
