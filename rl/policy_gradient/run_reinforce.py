@@ -82,12 +82,15 @@ def playback(net, seed):
     return {"obs": states, "actions": actions, "probs": probs}
 
 
-def run(seed, iterations, batch, lr, weight_fn=return_weights, live=None, every=10):
+def run(seed, iterations, batch, lr, weight_fn=return_weights, live=None, every=10, make_baseline=None):
     """Trains one policy from seed and scores it. Returns a dict for the results file. With live, sends
     one event per update (the batch's returns, and how sure the policy now is on the states it just
-    played) and a replay every `every` updates; none of that changes training."""
+    played) and a replay every `every` updates; none of that changes training. make_baseline, if
+    given, is called once, after the policy network is built, so every weighting starts from the
+    same policy; what it returns is train_reinforce's baseline."""
     torch.manual_seed(seed)
     net = QNet(4, 2)  # the same shape as DQN's Q-network; here its two outputs are logits
+    baseline = make_baseline() if make_baseline is not None else None
     env = gym.make("CartPole-v1")
 
     on_iteration = None
@@ -106,7 +109,7 @@ def run(seed, iterations, batch, lr, weight_fn=return_weights, live=None, every=
                 live.send({"type": "replay", "seed": seed, "it": i + 1, "episodes": played[0], **playback(net, seed)})
 
     history = train_reinforce(env, net, torch.optim.Adam(net.parameters(), lr=lr), iterations, batch,
-                              seed=seed, weight_fn=weight_fn, on_iteration=on_iteration)
+                              seed=seed, weight_fn=weight_fn, on_iteration=on_iteration, baseline=baseline)
     env.close()
     return {
         "seed": seed,

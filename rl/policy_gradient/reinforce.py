@@ -63,6 +63,13 @@ def return_weights(episode):
     total = episode.rewards.sum()
     return total.expand_as(episode.rewards).clone()
 
+def reward_to_go_weights(episode):
+    """One weight per step, each equal to the sum of rewards from that step to the end of the episode:
+    (T,) float32. Each action is credited with its own reward and everything after it, so in CartPole
+    the first action of a 200-step episode weighs 200, the second 199, and so on down to the last
+    action weighing 1."""
+    return torch.flip(torch.cumsum(torch.flip(episode.rewards, dims=[0]), dim=0), dims=[0])
+
 def pg_loss(logits, actions, weights):
     """The policy-gradient loss: minus the mean over rows of weight * log pi(action | obs). It's the
     cross-entropy against the action taken, with each row's loss multiplied by its weight before
@@ -72,13 +79,16 @@ def pg_loss(logits, actions, weights):
     return (weights.detach() * per_row).mean()
 
 def train_reinforce(env, net, optimizer, iterations, batch_episodes, seed,
-                    weight_fn=return_weights, on_iteration=None):
+                    weight_fn=return_weights, on_iteration=None, baseline=None):
     """REINFORCE. Each iteration plays batch_episodes episodes with the network as it is, makes one
     optimizer update on pg_loss over every step of them, weighted by weight_fn(episode), and then
     drops them: the next iteration plays fresh ones. All action draws come from one generator seeded
-    with `seed`, and only the run's very first reset is seeded. Calls on_iteration(iteration,
-    episodes, loss) after each update, if given. Returns, per iteration, the list of its episodes'
-    total rewards as Python floats."""
+    with `seed`, and only the run's very first reset is seeded. If a baseline is given, it is called
+    once per iteration, before the update, as baseline(obs, weights) on every row of the batch, and
+    the values it returns are subtracted from the weights, so each step is pushed by how much better
+    or worse it did than the baseline expected. Calls on_iteration(iteration, episodes, loss) after
+    each update, if given. Returns, per iteration, the list of its episodes' total rewards as Python
+    floats."""
     generator = torch.Generator().manual_seed(seed)  # one generator for the whole run
     history = []
     for iteration in range(iterations):
@@ -94,11 +104,19 @@ def train_reinforce(env, net, optimizer, iterations, batch_episodes, seed,
         actions = torch.cat([e.actions for e in episodes])     # (N,)
         weights = torch.cat([weight_fn(e) for e in episodes])  # (N,)
 
-        # 3. One forward pass WITH autograd on the recorded observations. These are the same weights
+        # 3. Subtract the baseline from the weights, not from the loss: a number taken off the loss
+        #    has zero gradient and changes nothing, while one taken off each weight changes how hard
+        #    that row is pushed. The result gets its own name so `baseline` stays the function for
+        #    the next iteration. A learned baseline may fit itself to this batch inside the call.
+        if baseline is not None:
+            values = baseline(obs, weights)                    # (N,)
+            weights = weights - values
+
+        # 4. One forward pass WITH autograd on the recorded observations. These are the same weights
         #    that played the batch, so these logits are the ones the actions were drawn from.
         loss = pg_loss(net(obs), actions, weights)
 
-        # 4. One update, then the batch is thrown away (the next iteration starts a new list).
+        # 5. One update, then the batch is thrown away (the next iteration starts a new list).
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
