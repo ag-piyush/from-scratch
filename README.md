@@ -36,7 +36,7 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 | Track | What's inside |
 |---|---|
 | [Transformers](transformer/) | Causal multi-head attention that matches PyTorch's to rounding error, and a tiny GPT built on it that writes fake Shakespeare |
-| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥, a network fitted to Cliff Walking's exact Q* to see what carries over to states it never trained on 🎥, behaviour cloning, which copies the DQN agent from recordings of it playing 🎥, and REINFORCE, which learns from the returns of its own episodes 🎥 |
+| [Reinforcement learning](rl/) | Sutton & Barto's tabular methods, from solving a known MDP exactly to Q-learning on Cliff Walking, then DQN on CartPole 🎥, a network fitted to Cliff Walking's exact Q* to see what carries over to states it never trained on 🎥, behaviour cloning, which copies the DQN agent from recordings of it playing 🎥, and REINFORCE, which learns from the returns of its own episodes and, with a learned baseline, holds the pole on every seed 🎥 |
 
 ## Good first stops
 
@@ -47,6 +47,7 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 - [Why a copy that picks the expert's action 86% of the time still runs off the track](rl/behaviour_cloning/README.md)
 - [Why a training step can raise the loss on the very batch it trained on](rl/behaviour_cloning/README.md#watching-it)
 - [Same code, same seeds, two machines: one seed holds the pole for 500 steps on one and 120 on the other](rl/policy_gradient/README.md#gotcha)
+- [Why the last pushes of a perfect CartPole episode look like mistakes to reward-to-go](rl/policy_gradient/baselines.md#gotcha)
 
 ## Tools
 

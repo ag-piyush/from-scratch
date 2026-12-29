@@ -15,7 +15,7 @@ from rl.policy_gradient.reinforce import pg_loss
 
 
 def batch_mean(obs, targets):
-    """One baseline per step, the mean of all the targets in the batch: (T,) float32. Every action in
+    """One baseline per step, the mean of all the targets in the batch: (N,) float32. Every action in
     the batch is weighted by its target minus this baseline. The mean is computed over all steps in
     the batch, not just those from the same episode."""
     return torch.full_like(targets, targets.mean())
