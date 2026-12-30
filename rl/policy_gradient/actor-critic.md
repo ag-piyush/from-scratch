@@ -60,6 +60,52 @@ uv run python -m rl.policy_gradient.run_actor_critic --seeds 1 --iterations 50  
 
 Each makes 150 updates of 10 episodes, with Adam at learning rate 0.01 for the actor and for the critic, and γ = 0.99. The scores are printed beside reward-to-go − V(s)'s. Then, for each setting, it prints the mean δ of the first 50 pushes, the last 50 pushes and the very last push of every episode that lasted the full 500 steps, and the critic's value of the evaluation episodes' first states after training. A 500-step episode is worth (1 − 0.99^500) / (1 − 0.99) = 99.3 there. Writes `results/actor_critic_run.json`.
 
+## What happened
+
+Actor-critic learned to balance the pole, but more slowly than reward-to-go − V(s), and it held on less well. Every seed averaged 475 steps or more in a batch by update 75, where reward-to-go − V(s) got there by update 30. Three seeds end with every episode at 500. The other two got there and lost it, ending at 57 and 105, so over five seeds the last batches average 332 against 498. Counting the time limit as a fall grades the last push of every perfect episode at −77 instead of about 0, yet it scored 356, too close to 332 to tell apart with five seeds. With one critic step per batch, every seed ended up pushing the same way every time and lasting about 9 steps.
+
+![Four small charts of the mean return of each batch against updates, five seeds each, for reward-to-go minus V(s), actor-critic, the time limit counted as a fall and one critic step per batch, then two dot strips per setting: each seed's last-10-batch return and its number of batches where all 10 episodes reached 500](img/actor-critic.png)
+
+Each setting trained from the same five seeds as [REINFORCE](README.md) and [reward-to-go − V(s)](baselines.md), so from the same starting policy and the same first batch, for 150 updates of 10 episodes (`results/actor_critic_run.json`; reward-to-go − V(s) is `results/baselines_run.json`):
+
+| Setting | Last 10 batches (drawing) | Greedy, 20 new episodes | Seeds whose greedy play always reaches 500 | First update averaging 475 or more | Batches with all 10 episodes at 500, of 150 |
+|---|---|---|---|---|---|
+| Reward-to-go − V(s) | 498.1 ± 1.9 | 500.0 ± 0.0 | 5 of 5 | 19 to 30 | 92 to 106 |
+| Actor-critic | 332.4 ± 102.9 | 338.4 ± 99.4 | 3 of 5 | 42 to 75 | 4 to 104 |
+| Time limit counted as a fall | 356.1 ± 77.7 | 393.2 ± 74.3 | 2 of 5 | 43 to 75 | 24 to 70 |
+| One critic step per batch | 9.4 ± 0.0 | 9.3 ± 0.0 | 0 of 5 | never | 0 |
+
+Mean ± 1 standard error over the 5 seeds. The last 10 batches, seed by seed:
+
+| Seed | Reward-to-go − V(s) | Actor-critic | Time limit counted as a fall | One critic step per batch |
+|---|---|---|---|---|
+| 0 | 500.0 | 500.0 | 422.5 | 9.5 |
+| 1 | 500.0 | 500.0 | 500.0 | 9.4 |
+| 2 | 500.0 | 500.0 | 101.3 | 9.3 |
+| 3 | 490.3 | 56.8 | 256.4 | 9.3 |
+| 4 | 500.0 | 105.3 | 500.0 | 9.4 |
+
+### The grades at the end of a perfect episode
+
+![Two panels: the mean grade of the very last push of every 500-step episode, one dot per seed, about 0 when the critic bootstraps and about −77 when the time limit counts as a fall; and each seed's critic on the evaluation episodes' first states after training, next to the 99.3 a 500-step episode is worth there](img/time-limit.png)
+
+The mean δ of the pushes of every episode that lasted the full 500 steps, averaged over the seeds, and the critic's value of the evaluation episodes' first states once training is over. A 500-step episode is worth (1 − 0.99^500) / (1 − 0.99) = 99.3 there.
+
+| Setting | 500-step episodes | First 50 pushes | Last 50 pushes | Very last push | Critic's value at the start |
+|---|---|---|---|---|---|
+| Actor-critic | 3,792 | 0.04 | 0.00 | −0.01 | 72.6 ± 16.7 |
+| Time limit counted as a fall | 3,290 | 0.07 | −1.34 | −76.94 | 77.6 ± 11.1 |
+| One critic step per batch | 0 | | | | 8.4 ± 1.1 |
+
+- **Actor-critic is slower to get going.** Its first batch averaging 475 came 42 to 75 updates in, against 19 to 30 for reward-to-go − V(s). A fresh critic says about 0 everywhere, so the first batch grades every push at about 1, the last push before a fall included (mean δ 1.00 to 1.01 on every seed). The one-step grade can only learn that a state leads to a fall once the critic has learned it, one step back per update, while the reward-to-go carries an episode's end to every push in it at once.
+- **Two seeds learned and then lost it.** Seed 3 had 47 batches with every episode at 500, the last at update 111, and ended at about 60. Seed 4 had 4, at updates 75 to 82, and ended at about 110. Over their last 20 updates the mean δ of these two seeds is +0.12 and +0.47, where the three seeds that held are at 0.000. Their critics value the starting states at 29 and 35, less than even their 60- to 110-step episodes are worth there, so most pushes come out better than expected and the grades stop telling pushes apart. That fits the collapse, but nothing in this run shows it causes it.
+- **Bootstrapping through the time limit shows up in the grades, not in the score.** Counted as a fall, the very last push of a perfect episode gets −77 on every seed, between −71 and −81; bootstrapped, it gets about 0. The first 50 pushes of the same episodes average 0.04 and 0.07, so nearly all of the difference sits on that one push. The scores, 356 ± 78 against 332 ± 103, are well inside each other's noise, and seeds swap places: seed 2 holds at 500 when bootstrapping and falls to 101 when the limit counts as a fall, and seed 4 does the opposite. The same code on a second machine ended at 330 and 228. Five seeds can't rank these two.
+- **One critic step per batch locks the actor into one push.** Every seed was down to about 9 steps an episode by update 6 to 14, and stayed there for the rest of the run. Its critic did learn what that policy is worth: it values the starting states at 8.4, close to the 8.6 a 9-step episode is worth with γ = 0.99. It learned it too late to help the actor.
+
+### Gotcha
+
+A critic that hasn't caught up praises every push. A fresh critic says about 0 everywhere, so every push in the first batch gets δ = 1 + 0.99 × 0 − 0 = 1, including the last push before the pole falls. Every grade is positive and nearly equal, so an actor update just makes whatever the actor happened to draw more likely. With 20 critic steps per batch, the critic catches up at once: by the second batch the mean δ is between −0.18 and +0.23 on every seed. With one critic step per batch it stays above 0.5 for the first 9 updates on every seed, and in that time the actor drifts to pushing the same way every time and dropping the pole in about 9 steps, the fastest it can fall. From there the critic has nothing to compare against, because the actor almost never tries the other push.
+
 ## How the code fits together
 
 ```
