@@ -2,7 +2,7 @@
 
 [Behaviour cloning](../behaviour_cloning/README.md) trained a network to choose actions by copying an expert: cross-entropy against the expert's action at every step. Policy gradient methods train the same kind of network with no expert at all. The network plays by itself, drawing each action at random from its own probabilities, and the only feedback is the reward. After a batch of episodes, every action it took is made more likely in proportion to the reward its episode collected: actions from good episodes get pushed up hard, actions from poor ones barely move. Over many batches, the actions that tend to come before high returns win out.
 
-That's REINFORCE (Williams, 1992), the simplest policy gradient method, here on CartPole. Its loss is behaviour cloning's cross-entropy with one change: each row is weighted by the return of the episode it came from, instead of by 1. The policy gradient theorem says why that weighting is the right one: on episodes drawn from the current policy, the gradient of this loss points, on average, straight uphill on the expected return. [Reward-to-go and baselines](baselines.md) takes noise out of those updates without changing where they point on average.
+That's REINFORCE (Williams, 1992), the simplest policy gradient method, here on CartPole. Its loss is behaviour cloning's cross-entropy with one change: each row is weighted by the return of the episode it came from, instead of by 1. The policy gradient theorem says why that weighting is the right one: on episodes drawn from the current policy, the gradient of this loss points, on average, straight uphill on the expected return. [Reward-to-go and baselines](baselines.md) takes noise out of those updates without changing where they point on average. [Actor-critic](actor-critic.md) grades each push one step ahead instead, with one real reward and a learned value of the state it led to.
 
 ## The idea
 
@@ -111,7 +111,7 @@ QNet (logits) → play_episode × 10 → return_weights → pg_loss → Adam ste
 
 **The files.**
 
-- `reinforce.py`: `Episode` (one episode's observations, actions and rewards), `sample_action`, `play_episode`, `return_weights`, `pg_loss` and `train_reinforce`, the loop that ties them together. `reward_to_go_weights` and `train_reinforce`'s `baseline` belong to [Reward-to-go and baselines](baselines.md), as do `baselines.py` and `run_baselines.py`.
+- `reinforce.py`: `Episode` (one episode's observations, actions and rewards), `sample_action`, `play_episode`, `return_weights`, `pg_loss` and `train_reinforce`, the loop that ties them together. `reward_to_go_weights` and `train_reinforce`'s `baseline` belong to [Reward-to-go and baselines](baselines.md), as do `baselines.py` and `run_baselines.py`. `actor_critic.py` and `run_actor_critic.py` belong to [Actor-critic](actor-critic.md).
 - `run_reinforce.py` trains one policy per seed with Adam at learning rate 0.01, for 150 iterations of 10 episodes, then scores it two ways: the mean return of its last 10 batches, still drawing its actions as it trained, and greedy play (always its most likely action) on 20 episodes it never trained on. Writes `results/reinforce_run.json`. `playback` plays the episodes the live view replays; `--live` sends them, with every batch's returns, to `live.html`, served through DQN's `live.py`.
 
 ## How it's checked
