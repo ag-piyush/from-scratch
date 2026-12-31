@@ -15,6 +15,8 @@ import torch
 
 from rl.policy_gradient.reinforce import pg_loss, sample_action
 
+from rl.policy_gradient.gae import episode_ends, gae
+
 
 class Transitions(NamedTuple):
     """Actor-critic data, one row per step."""
@@ -78,13 +80,15 @@ def critic_loss(critic, rows, gamma):
     return torch.mean((values - targets) ** 2)
 
 def train_actor_critic(env, actor, critic, actor_optimizer, critic_optimizer, iterations,
-                       batch_episodes, seed, gamma=0.99, critic_steps=1,
+                       batch_episodes, seed, gamma=0.99, lam=0.0, critic_steps=1,
                        bootstrap_at_time_limit=True, on_iteration=None):
-    """One-step actor-critic. Each iteration plays batch_episodes episodes with the actor, grades
-    every push with td_errors from the critic as it is, makes one actor step on pg_loss with those
-    grades as weights, then critic_steps critic steps on critic_loss. With
-    bootstrap_at_time_limit=False, the last row of every episode counts as terminated, so a cut-off
-    episode is graded as if it failed there. Returns each iteration's episode totals."""
+    """Actor-critic with GAE grades. Each iteration plays batch_episodes episodes with the actor,
+    grades every push with gae over the td_errors from the critic as it is (lam = 0, the default,
+    is the one-step TD error itself), makes one actor step on pg_loss with those grades as weights,
+    then critic_steps critic steps on critic_loss. lam changes only the actor's grades: the critic
+    still moves towards r + gamma * V(s'). With bootstrap_at_time_limit=False, the last row of every
+    episode counts as terminated, so a cut-off episode is graded as if it failed there. Returns each
+    iteration's episode totals."""
     generator = torch.Generator().manual_seed(seed)  # one generator for every action draw
     history = []
     for iteration in range(iterations):
@@ -100,11 +104,13 @@ def train_actor_critic(env, actor, critic, actor_optimizer, critic_optimizer, it
             episodes.append(episode)
         rows = Transitions(*[torch.cat(field) for field in zip(*episodes)])  # all episodes, one row per step
 
-        # 2. grade every push with the critic as it is, before it learns from this batch
+        # 2. grade every push with the critic as it is, before it learns from this batch:
+        #    its TD error plus the later ones in its episode, each shrunk by gamma * lam per step
         deltas = td_errors(critic, rows, gamma)
+        grades = gae(deltas, episode_ends(episodes), gamma, lam)
 
-        # 3. one actor step: make pushes with delta > 0 more likely, delta < 0 less likely
-        loss = pg_loss(actor(rows.obs), rows.actions, deltas)
+        # 3. one actor step: make pushes with grade > 0 more likely, grade < 0 less likely
+        loss = pg_loss(actor(rows.obs), rows.actions, grades)
         actor_optimizer.zero_grad()
         loss.backward()
         actor_optimizer.step()
@@ -119,5 +125,5 @@ def train_actor_critic(env, actor, critic, actor_optimizer, critic_optimizer, it
         # 5. keep the scores, report, and let the batch go
         history.append([float(e.rewards.sum()) for e in episodes])
         if on_iteration is not None:
-            on_iteration(iteration, episodes, deltas)
+            on_iteration(iteration, episodes, grades)
     return history
