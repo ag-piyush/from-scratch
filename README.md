@@ -58,7 +58,7 @@ Solid arrow: the code is imported. Dashed arrow: the idea carries over, the code
 
 ## Tools
 
-**[nnviz](nnviz/)** records one training step of a small network every N steps (the forward pass, one sample's backward pass, the weight update) and lets you step through it. It was built for this repo rather than rebuilt from a blank file. It draws MLPs and small CNNs, with a conv layer's output shown as feature maps. DQN and behaviour cloning use it: `uv run python -m rl.dqn.run_online --seeds 1 --trace` or `uv run python -m rl.behaviour_cloning.run --seeds 1 --trace`. For a CNN, `uv run python -m nnviz.demo_cnn`.
+**[nnviz](nnviz/)** records one training step of a small network every N steps (the forward pass, one sample's backward pass, the weight update) and lets you step through it. It was built for this repo rather than rebuilt from a blank file. It draws MLPs and small CNNs, with a conv layer's output shown as feature maps, and networks that end in several heads, like a policy head and a value head on one body. DQN, behaviour cloning and one network for actor and critic use it: `uv run python -m rl.dqn.run_online --seeds 1 --trace`, `uv run python -m rl.behaviour_cloning.run --seeds 1 --trace` or `uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace critic-only`. For a CNN, `uv run python -m nnviz.demo_cnn`.
 
 ## Layout
 

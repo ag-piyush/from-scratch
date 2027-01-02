@@ -44,6 +44,7 @@ uv run pytest rl/policy_gradient/test_shared.py rl/policy_gradient/test_run_shar
 uv run python -m rl.policy_gradient.run_shared                              # 5 seeds of each setting
 uv run python -m rl.policy_gradient.run_shared --seeds 1 --iterations 50    # quick look
 uv run python -m rl.policy_gradient.run_shared --value-coef 1               # weigh the critic's term more
+uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace critic-only   # step through updates (see Watching it)
 ```
 
 `run_shared` trains the three settings from five seeds, with everything else as in GAE's λ = 0.95 setting: γ = 0.99, λ = 0.95, 150 updates of 10 episodes, and bootstrapping from the critic at the time limit. One Adam optimizer at learning rate 0.01 holds the whole network. `TwoHeads(4, 2)` has the layers of DQN's `QNet` with a second head, so it starts from different weights than the two-network runs and plays a different first batch. The scores are printed beside the two networks at λ = 0.95, read from `results/gae_run.json`. Then it prints how far each batch moved the policy, from the combined steps and from the critic-only steps (the first update, the median of the first 20, and the median of all 150), and the critic's value of the evaluation episodes' first states, against the 99.3 a 500-step episode is worth there. Writes `results/shared_run.json`.
@@ -96,7 +97,38 @@ The first two settings start from the same network, play the same first batch an
 
 ### Gotcha
 
-Freezing the policy head doesn't freeze the policy. The critic-only steps never give the policy head a gradient, and a test checks that not one of its weights changes, yet on the first update they moved the policy about 150 times as far as the actor's own step did, and three seeds were down to about 10 steps an episode in the very next batch. The policy is the policy head applied to the body's features, so every step that moves the body moves the policy too. On a shared body, every loss is also a policy update that no grade asked for. That's why Phasic Policy Gradient, which trains a value head on the policy's network for several epochs at a time, adds a KL term to that phase to hold the policy where it was.
+Freezing the policy head doesn't freeze the policy. The critic-only steps never give the policy head a gradient, and a test checks that not one of its weights changes, yet on the first update they moved the policy about 150 times as far as the actor's own step did, and three seeds were down to about 10 steps an episode in the very next batch. The policy is the policy head applied to the body's features, so every step that moves the body moves the policy too. On a shared body, every loss is also a policy update that no grade asked for. That's why Phasic Policy Gradient, which trains a value head on the policy's network for several epochs at a time, adds a KL term to that phase to hold the policy where it was. [Watching it](#watching-it) shows that first update for one push: the logits move though the policy head doesn't.
+
+## Watching it
+
+`--trace` trains one setting and records seed 0's network into `runs/shared_SETTING_seed0.jsonl`, then opens the [nnviz](../../nnviz/README.md) viewer at http://127.0.0.1:8766/, which fills in as the network trains:
+
+```bash
+uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace one-step       # one combined step per batch
+uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace critic-only    # then 19 on the critic's term alone
+uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace twenty-steps   # 20 combined steps per batch
+```
+
+nnviz draws the two heads in one output column, the policy head's two logits above the value head's V(s), so one screen shows where each term of the loss sends its gradient. It records one update in every 10, starting with the first (`--trace-every N` to change it), and follows one push of the batch, picked at random, through these stages:
+
+- **Batch:** the network on that push's observation. One pass through the body feeds both heads. The panel says which episode and step the push came from, and whether its episode ended there.
+- **Grade:** the push's TD error and GAE grade, from the value head before the update takes any step.
+- **Actor's term** and **Critic's term:** the push's share of each term on its own. The actor's term gives the two logits a gradient and V(s) none; the critic's term gives V(s) one and the logits none. Both reach the body.
+- **Both terms:** their sum, which is what the step trains on. The panel says how hard each term pulls on the body's weights, for this push and for the whole batch, and whether the two pull the same way.
+- **Update:** Adam's step on the combined loss: every weight's change, the push's probability and V(s) before and after, and how far the step moved the policy over the whole batch (the KL). With 20 combined steps this stage comes after the last of them, and the panel follows the KL along the way.
+- **Critic-only step** and **After 19 critic-only steps**, in the critic-only setting: the critic's term again, with its target worked out afresh, and what the 19 steps changed.
+
+![nnviz on the first update of one network for actor and critic, side by side. Left, the actor's term: orange gradient rings on the two logits and through the body, none on V(s). Right, the critic's term: a ring on V(s) and through the body, none on the logits](img/trace-two-terms.png)
+
+*Seed 0's first update, following push 218 of 239: step 12 of a 15-step episode, where the policy pushed left with probability 0.549. Its grade is 3.75, so the actor's term sends −1.69 into the left logit and +1.69 into the right one (gradient descent raises left), and nothing into V(s). The critic's term pulls V(s) from −0.100 towards its target 0.915 and sends nothing into the logits. Both reach the body. Over the whole batch they pull on the body's weights with similar strength, 0.52 for the actor's term and 0.76 for the critic's, in nearly unrelated directions (cos 0.05).*
+
+![nnviz after the 19 critic-only steps of the same update: every line into the two logits grey, lines through the body coloured, the logits moved from 0.207 and −0.094 to 2.62 and −2.62, and the panel showing a largest policy-head change of 0](img/trace-critic-only.png)
+
+*The same update in the critic-only setting, after its 19 steps on the critic's term alone. Every line into the two logits is grey: not one policy-head weight moved. The body's weights moved by up to 0.20, and the logits moved with them, from 0.207 and −0.094 to 2.62 and −2.62, so on this push p(left) went from 0.575 to 0.995. Over the whole batch the policy moved by a KL of 1.63, against 0.0051 for the combined step that carried the actor's grades.*
+
+With 20 combined steps, the first step is the same one, taking this push's p(left) from 0.549 to 0.575. By the twentieth it was down to 0.331, though its grade is above 0, while the batch's KL from the policy that played it grew 0.0051, 0.0099, 0.020, 0.038 and 0.068 after steps 1, 2, 5, 10 and 20. Every push in that first batch is graded above 0: the critic starts near 0, so every push looks better than expected. The grades then only say which pushes to favour more, and which way one push's probability goes depends on the pushes it shares features with as well as on its own grade.
+
+What each stage shows is set in `viz.py`. Tracing doesn't change training: `test_viz.py` checks that every setting's results come out identical with and without it. A traced run writes `shared_run.json` to `runs/` rather than `results/`, so a quick look never overwrites a full run.
 
 ## How the code fits together
 
@@ -110,6 +142,7 @@ obs ──▶ shared body ──┤                                             
 
 - `shared.py`: `TwoHeads`, the network, whose `logits` and `values` drop in wherever a policy network or a critic went before; `combined_loss`, the two terms in one scalar; `mean_kl`; and `train_shared`, the loop.
 - `run_shared.py` trains the three settings and scores them the way `run_gae.py` does.
+- `viz.py`: what nnviz records for an update (see [Watching it](#watching-it)). `train_shared` hands it each graded batch through `on_batch`, and an optimizer hook tells it when each step has been taken.
 
 ## How it's checked
 
@@ -118,12 +151,14 @@ obs ──▶ shared body ──┤                                             
 - **The KL.** 0 for the same policy and for logits shifted by a constant. The hand example comes out in both directions, it averages over rows, and it matches the formula for four actions.
 - **Training.** With plain SGD, every iteration equals, step for step, gradient steps on the combined loss with grades from the network as it was when the batch was played, then steps on c times the critic's loss. The grades stay fixed across the steps while the critic's target is recomputed. Critic-only steps leave every policy-head weight as it was and still change the policy. Both reported KLs match the ones worked out from copies of the network, λ reaches the grades, and counting the time limit as a fall changes them. Each iteration plays with the network the previous one left, every draw comes from one generator, only the first reset is seeded, and a CartPole run repeats exactly.
 - **The run script.** The three settings split the steps as named, everything else is GAE's λ = 0.95 setting with one Adam optimizer over the whole network, the network starts from the seed, and a run repeats exactly.
+- **Watching it.** Every setting's results come out identical with and without tracing, and the followed push is drawn from the watcher's own random generator. Each record holds its setting's stages. The followed push, its episode and step, its grade and its TD error match the batch the update trained on. The actor's term reaches only the logits and the critic's term only V(s), and the body's gradient from both is the sum of the two. The body-pull panel matches the two terms' gradients over the whole batch, and both KLs match the ones `train_shared` reports. After the critic-only steps every policy-head weight is unchanged while the logits have moved. `--trace` trains only its setting and keeps its results out of `results/`.
 
 ## Builds on
 
 - [Actor-critic](actor-critic.md): `Transitions`, `play_transitions`, `td_targets`, `td_errors`, `critic_loss`, the training loop and the run script's scoring.
 - [Generalized advantage estimation](gae.md): the grades, and the two-network runs this is set beside.
 - [DQN](../dqn/README.md): `QNet`, whose layers the body and the heads are built from.
+- [nnviz](../../nnviz/README.md): the viewer, which draws the two heads in one output column.
 
 ## References
 

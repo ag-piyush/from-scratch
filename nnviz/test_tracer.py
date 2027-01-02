@@ -379,3 +379,197 @@ def test_cnn_forward_can_draw_another_network_of_the_same_shape(cnn_setup):
 def test_layouts_it_cannot_draw_are_refused(tmp_path, model, match):
     with pytest.raises(ValueError, match=match):
         Tracer(model, tmp_path / "t.jsonl")
+
+
+# ---- heads: several nn.Linear layers reading the same features, drawn as one output column ------
+
+class TwoHeaded(nn.Module):
+    """A body of two layers under a 2-output head and a 1-output head, like a policy and a value."""
+
+    def __init__(self, seed=0):
+        super().__init__()
+        torch.manual_seed(seed)
+        self.body = nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Linear(16, 16), nn.ReLU())
+        self.first = nn.Linear(16, 2)
+        self.second = nn.Linear(16, 1)
+
+    def forward(self, x):
+        h = self.body(x)
+        return self.first(h), self.second(h)
+
+
+def heads_of(model):
+    return {"First": model.first, "Second": model.second}
+
+
+@pytest.fixture
+def heads_setup(tmp_path):
+    model = TwoHeaded()
+    tr = Tracer(model, tmp_path / "t.jsonl", every=10, units=16, heads=heads_of(model))
+    return model, tr, torch.randn(8, 4), tmp_path / "t.jsonl"
+
+
+def test_heads_are_one_output_column_in_the_order_given(heads_setup, tmp_path):
+    model, tr, x, path = heads_setup
+    header, _ = read(path)
+    assert header["sizes"] == [4, 16, 16, 3] and header["kinds"] == ["units"] * 4
+    assert header["heads"] == [{"name": "First", "size": 2}, {"name": "Second", "size": 1}]
+    assert "heads" not in read(Tracer(mlp(), tmp_path / "m.jsonl").path)[0]
+    swapped = Tracer(model, tmp_path / "s.jsonl", heads={"Second": model.second, "First": model.first})
+    assert read(swapped.path)[0]["heads"] == [{"name": "Second", "size": 1}, {"name": "First", "size": 2}]
+
+
+def test_heads_forward_draws_the_body_and_both_outputs(heads_setup):
+    model, tr, x, path = heads_setup
+    rec = tr.begin(0)
+    out = rec.forward("F", x, row=6)
+    rec.save()
+    st = read(path)[1][0]["stages"][0]
+    h1 = torch.relu(model.body[0](x[6]))
+    h2 = torch.relu(model.body[2](h1))
+    assert close(st["acts"][1], h1) and close(st["acts"][2], h2)
+    assert close(st["acts"][3], torch.cat([model.first(h2), model.second(h2)]))
+    assert close(st["w"][2], torch.cat([model.first.weight, model.second.weight]))
+    assert close(st["w"][1], model.body[2].weight)
+    assert isinstance(out, tuple) and torch.allclose(out[1], model(x)[1])    # what the model returns
+
+
+def test_heads_order_decides_the_column(tmp_path):
+    model = TwoHeaded()
+    rec = Tracer(model, tmp_path / "t.jsonl", heads={"Second": model.second, "First": model.first}).begin(0)
+    x = torch.randn(4)
+    rec.forward("F", x)
+    first, second = model(x.unsqueeze(0))
+    assert close(rec.stages[0]["acts"][3], torch.cat([second[0], first[0]]))
+
+
+def test_heads_backward_gives_an_unused_head_no_gradient(heads_setup):
+    """A loss on the first head alone: the second head's output and weights get 0, and the body's
+    gradient is the first head's alone. A loss on both: the body gets the sum."""
+    model, tr, x, path = heads_setup
+    y = torch.tensor([1])
+    first_only = lambda: F.cross_entropy(model(x[2:3])[0], y)
+    second_only = lambda: (model(x[2:3])[1][0, 0] - 3.0) ** 2
+    rec = tr.begin(0)
+    rec.backward("First", first_only)
+    rec.backward("Second", second_only)
+    def both():                                                      # one pass through the body for both heads
+        a, b = model(x[2:3])
+        return F.cross_entropy(a, y) + (b[0, 0] - 3.0) ** 2
+
+    rec.backward("Both", both)
+    rec.save()
+    assert all(p.grad is None for p in model.parameters())
+    a, b, both = read(path)[1][0]["stages"]
+
+    ref = TwoHeaded()
+    z1 = ref.body[0](x[2:3]); z1.retain_grad()
+    z2 = ref.body[2](torch.relu(z1)); z2.retain_grad()
+    o1, o2 = ref.first(torch.relu(z2)), ref.second(torch.relu(z2))
+    o1.retain_grad(); o2.retain_grad()
+    F.cross_entropy(o1, y).backward()
+    assert close(a["g_unit"][3], torch.cat([o1.grad[0], torch.zeros(1)])) and a["g_unit"][3][2] == 0.0
+    assert close(a["g_unit"][1], z1.grad[0]) and close(a["g_unit"][2], z2.grad[0])
+    assert close(a["g_w"][2], torch.cat([ref.first.weight.grad, torch.zeros(1, 16)]))
+    assert close(a["g_w"][0], ref.body[0].weight.grad)
+    assert b["g_unit"][3][:2] == [0.0, 0.0] and b["g_unit"][3][2] != 0.0
+    assert all(v == 0.0 for row in b["g_w"][2][:2] for v in row)
+    for k in (1, 2, 3):                                              # the body hears both, added up
+        assert close(both["g_unit"][k], [u + v for u, v in zip(a["g_unit"][k], b["g_unit"][k])])
+
+
+def test_heads_pass_must_run_every_head(heads_setup):
+    model, tr, x, _ = heads_setup
+    rec = tr.begin(0)
+    with pytest.raises(RuntimeError, match="every head"):
+        rec.backward("B", lambda: model.first(model.body(x[:1])).sum())
+
+
+def test_heads_update_draws_both_heads_changes_and_outputs(heads_setup):
+    model, tr, x, path = heads_setup
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    before = [model.first.weight.detach().clone(), model.second.weight.detach().clone()]
+    out_before = torch.cat(model(x[3:4]), dim=1)[0].detach()
+    rec = tr.begin(0)
+    (model(x)[1] ** 2).mean().backward()                             # the second head's loss alone
+    opt.step()
+    rec.update("U", x[3])
+    rec.save()
+    st = read(path)[1][0]["stages"][0]
+    assert close(st["dw"][2], torch.cat([model.first.weight.detach() - before[0],
+                                         model.second.weight.detach() - before[1]]))
+    assert all(v == 0.0 for row in st["dw"][2][:2] for v in row)    # the first head didn't move...
+    assert close(st["out_before"], out_before)
+    assert close(st["out_after"], torch.cat(model(x[3:4]), dim=1)[0].detach())
+    assert st["out_after"][:2] != st["out_before"][:2]               # ...but its outputs did: the body moved
+
+
+def test_a_second_update_stage_shows_the_change_since_the_first(setup):
+    model, tr, x, y, path = setup
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    step = lambda: (opt.zero_grad(), (0.5 * ((model(x) - y) ** 2).mean()).backward(), opt.step())
+    w0 = model[2].weight.detach().clone()
+    rec = tr.begin(0)
+    step()
+    rec.update("First", x[1])
+    w1, out1 = model[2].weight.detach().clone(), model(x[1]).detach()
+    step(); step()
+    rec.update("Second", x[1])
+    rec.save()
+    first, second = read(path)[1][0]["stages"]
+    assert close(first["dw"][1], w1 - w0)
+    assert close(second["dw"][1], model[2].weight.detach() - w1)
+    assert close(second["out_before"], out1) and close(second["out_after"], model(x[1]).detach())
+
+
+def test_heads_forward_can_draw_a_copy(heads_setup):
+    model, tr, x, _ = heads_setup
+    other = TwoHeaded(seed=1)
+    rec = tr.begin(0)
+    rec.forward("Other", x, row=1, model=other)
+    h = other.body(x[1:2])
+    assert close(rec.stages[0]["acts"][3], torch.cat([other.first(h), other.second(h)], dim=1)[0])
+    assert close(rec.stages[0]["w"][2], torch.cat([other.first.weight, other.second.weight]))
+    assert all(not m._forward_hooks for m in other.modules())
+
+
+def test_tracing_heads_changes_nothing(tmp_path):
+    def train(trace):
+        model = TwoHeaded()
+        opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+        tr = Tracer(model, tmp_path / "t.jsonl", every=2, heads=heads_of(model)) if trace else None
+        torch.manual_seed(5)
+        for step in range(6):
+            x, y = torch.randn(8, 4), torch.randint(0, 2, (8,))
+            loss_fn = lambda rows: F.cross_entropy(model(x[rows])[0], y[rows]) + (model(x[rows])[1] ** 2).mean()
+            rec = tr.begin(step) if tr else None
+            if rec:
+                rec.forward("F", x, row=1)
+                rec.backward("B", lambda: F.cross_entropy(model(x[1:2])[0], y[1:2]))
+            opt.zero_grad()
+            loss_fn(slice(None)).backward()
+            opt.step()
+            if rec:
+                rec.update("U", x[1])
+                rec.save()
+        return model
+
+    a, b = train(False), train(True)
+    assert all(torch.equal(p, q) for p, q in zip(a.parameters(), b.parameters()))
+
+
+@pytest.mark.parametrize("heads, match", [
+    (lambda m: {"Body": m.body[1]}, "nn.Linear"),
+    (lambda m: {"Stray": nn.Linear(16, 2)}, "isn't a layer"),
+    (lambda m: {"A": m.first, "B": m.first}, "only once"),
+    (lambda m: {"A": m.first, "Inner": m.body[0]}, "same features"),
+])
+def test_heads_it_cannot_draw_are_refused(tmp_path, heads, match):
+    model = TwoHeaded()
+    with pytest.raises(ValueError, match=match):
+        Tracer(model, tmp_path / "t.jsonl", heads=heads(model))
+
+
+def test_a_two_headed_model_without_heads_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="in order"):
+        Tracer(TwoHeaded(), tmp_path / "t.jsonl")

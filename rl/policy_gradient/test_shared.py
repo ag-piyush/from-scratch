@@ -39,7 +39,7 @@ The contract
 
     train_shared(env, net, optimizer, iterations, batch_episodes, seed, gamma=0.99, lam=0.95,
                  value_coef=0.5, steps=1, critic_steps=0, bootstrap_at_time_limit=True,
-                 on_iteration=None) -> history
+                 on_iteration=None, on_batch=None) -> history
         net is a TwoHeads and optimizer holds all of its parameters. Each iteration:
         1. plays batch_episodes episodes with play_transitions on net.logits, one generator seeded
            with `seed` for every draw, and only the run's very first reset seeded (as in
@@ -47,6 +47,8 @@ The contract
            counts as terminated.
         2. grades every push once, before any step: gae(td_errors(net.values, rows, gamma),
            episode_ends(episodes), gamma, lam). The grades stay fixed for the whole iteration.
+           Then calls on_batch(iteration, episodes, grades), if given, before any step (nnviz's
+           watcher starts its record there).
         3. takes `steps` optimizer steps on combined_loss(net, rows, grades, gamma, value_coef),
            the critic's target recomputed from the net at every step.
         4. takes `critic_steps` optimizer steps on value_coef * critic_loss(net.values, rows, gamma):
@@ -437,7 +439,22 @@ def test_train_defaults():
     defaults = {k: v.default for k, v in inspect.signature(sh.train_shared).parameters.items()
                 if v.default is not inspect.Parameter.empty}
     assert defaults == {"gamma": 0.99, "lam": 0.95, "value_coef": 0.5, "steps": 1, "critic_steps": 0,
-                        "bootstrap_at_time_limit": True, "on_iteration": None}
+                        "bootstrap_at_time_limit": True, "on_iteration": None, "on_batch": None}
+
+
+def test_train_on_batch_gets_the_graded_batch_before_any_step():
+    net = small_net(2)
+    calls = []
+    start = copy.deepcopy(net)
+    _, seen, snapshots, _ = run(net, steps=2, critic_steps=1, lam=0.7,
+                                on_batch=lambda i, e, g: calls.append((i, e, g.clone(), flat(net))))
+    assert [c[0] for c in calls] == [0, 1]
+    for (i, episodes, grades, weights), (j, seen_episodes, seen_grades, _, _) in zip(calls, seen):
+        assert i == j and torch.equal(grades, seen_grades)
+        assert all(torch.equal(a.obs, b.obs) and torch.equal(a.actions, b.actions)
+                   for a, b in zip(episodes, seen_episodes))
+        assert torch.equal(weights, flat(snapshots[i]))   # no step taken yet in this iteration
+    assert torch.equal(calls[0][3], flat(start))
 
 
 def test_train_returns_the_episode_totals():

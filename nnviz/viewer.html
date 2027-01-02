@@ -101,11 +101,32 @@ const kind = (k) => (header.kinds || [])[k] || "units";
 const hasMaps = () => (header.kinds || []).includes("maps");
 
 // ---------- network ----------
+// a network that ends in several heads (a policy head and a value head on one body, say) draws them
+// in one output column, head after head, with a gap between heads and each head's name above it
+const heads = () => header.heads || [];
+const HEAD_GAP = 0.9;   // extra space between two heads, in unit spacings
+function headOf(j) {    // which head output j belongs to, and whether it's that head's first output
+  let start = 0;
+  for (let h = 0; h < heads().length; h++) {
+    if (j < start + heads()[h].size) return { h, first: j === start };
+    start += heads()[h].size;
+  }
+  return { h: 0, first: false };
+}
+
 function layout() {
   const n = header.shown.length, X = [], Y = [], T = [];
   for (let k = 0; k < n; k++) {
     X.push(Math.round(170 + k * (530 / (n - 1 || 1))));
-    const m = header.shown[k].length, sp = m === 1 ? 0 : Math.min(132, 322 / (m - 1));
+    const m = header.shown[k].length;
+    if (k === n - 1 && heads().length > 1) {
+      const gaps = heads().length - 1, sp = Math.min(110, 322 / (m - 1 + gaps * HEAD_GAP));
+      const at = header.shown[k].map((j, i) => i + headOf(j).h * HEAD_GAP), mid = (at[0] + at[m - 1]) / 2;
+      Y.push(at.map((a) => Math.round(236 + (a - mid) * sp)));
+      T.push(0);
+      continue;
+    }
+    const sp = m === 1 ? 0 : Math.min(132, 322 / (m - 1));
     Y.push(Array.from({ length: m }, (_, i) => Math.round(224 + (i - (m - 1) / 2) * sp)));
     T.push(kind(k) !== "maps" ? 0 : m === 1 ? 76 : Math.max(22, Math.min(56, Math.floor(sp - 8))));   // tile size
   }
@@ -233,6 +254,10 @@ function drawNet(st, fallbackActs) {
     if (mode === "update" && st.out_before) { main = fmt(st.out_after[j]); sub = "from " + fmt(st.out_before[j]); }
     labels += `<text x="${X[last] + 36}" y="${y + 15}" font-size="15" font-weight="600" fill="${C.label}" class="num">${main}</text>`;
     if (sub) labels += `<text x="${X[last] + 36}" y="${y + 33}" font-size="12" fill="${subCol}" class="num">${sub}</text>`;
+    const head = headOf(header.shown[last][j]);
+    if (heads().length > 1 && head.first) {
+      labels += `<text x="${X[last] + 36}" y="${y - 27}" font-size="11" letter-spacing="0.06em" fill="${C.label2}">${esc(heads()[head.h].name.toUpperCase())}</text>`;
+    }
   });
   X.forEach((x, k) => {
     labels += `<text x="${x}" y="452" text-anchor="middle" font-size="13" fill="${C.label2}">${esc(header.layer_names[k] ?? "")}</text>`;

@@ -13,6 +13,11 @@ Works with any model whose nn.Linear layers run one after another with elementwi
 activations between them (an MLP, like rl/dqn/q_net.py), and with small CNNs: nn.Conv2d
 layers first, then nn.Linear layers, with activations, pooling and a flatten in between.
 A layer's outputs are drawn as units, or as feature maps when it's a conv layer.
+
+The chain can also end in several heads instead of one last layer: nn.Linear layers that all
+read the same features, like a policy head and a value head on a shared body. Name them with
+heads=; they're drawn as one output column, head after head, as if their weight matrices were
+stacked into one layer (which is what they add up to).
 """
 
 import json
@@ -64,16 +69,30 @@ def _shape(layers):
     return [(type(l).__name__, tuple(l.weight.shape)) for l in layers]
 
 
+class _Heads:
+    """Several nn.Linear heads that read the same features, drawn as one layer: their weight
+    matrices stacked, so output j of the column is output j of whichever head it falls in."""
+
+    def __init__(self, heads):
+        self.heads = list(heads)
+        self.in_features = self.heads[0].in_features
+        self.out_features = sum(h.out_features for h in self.heads)
+
+    @property
+    def weight(self):
+        return torch.cat([h.weight for h in self.heads])
+
+
 def _kinds(layers):
     """What each column holds, input first: "units" (one number each) or "maps" (one 2D map per
     channel). Checks that the layers feed one another in an order nnviz can draw."""
     for l in layers:
         if isinstance(l, nn.Conv2d) and l.groups != 1:
             raise ValueError("nnviz draws nn.Conv2d layers with groups=1 only")
-    if not isinstance(layers[-1], nn.Linear):
+    if isinstance(layers[-1], nn.Conv2d):
         raise ValueError("nnviz needs the last layer to be an nn.Linear")
     for a, b in zip(layers, layers[1:]):
-        if isinstance(a, nn.Linear) and isinstance(b, nn.Conv2d):
+        if not isinstance(a, nn.Conv2d) and isinstance(b, nn.Conv2d):
             raise ValueError("nnviz expects the nn.Conv2d layers to come before the nn.Linear layers")
         if isinstance(a, nn.Conv2d):
             fits = a.out_channels == b.in_channels if isinstance(b, nn.Conv2d) else b.in_features % a.out_channels == 0
@@ -102,7 +121,7 @@ def _conv_flow(conv, x):
 
 class Tracer:
     def __init__(self, model, path, every=500, units=8, title=None,
-                 input_names=None, output_names=None, layer_names=None):
+                 input_names=None, output_names=None, layer_names=None, heads=None):
         """
         model         the network to watch: an MLP, or a small CNN (nn.Conv2d layers, then nn.Linear ones)
         path          the .jsonl trace file to write (overwritten)
@@ -110,13 +129,34 @@ class Tracer:
         units         how many units of each hidden layer to draw (the first `units`), and how many
                       feature maps of any conv column, the input's included
         input_names   one label per input (per input channel for a CNN), e.g. ["Cart position", ...]
-        output_names  one label per output, e.g. ["Q(s, left)", "Q(s, right)"]
+        output_names  one label per output, e.g. ["Q(s, left)", "Q(s, right)"]; with heads, the
+                      heads' outputs in the order the heads are given
         layer_names   one caption per column, input first, e.g. ["Input", ..., "Q-values"]
+        heads         for a chain that ends in several nn.Linear heads reading the same features:
+                      {"Policy head": net.policy_head, "Value head": net.value_head}. They're drawn
+                      as one output column, in this order. A forward pass is drawn only if it ran
+                      every head.
         """
         self.model = model
-        self.layers = _layers(model)
-        if not self.layers:
+        found = _layers(model)
+        if not found:
             raise ValueError("nnviz needs a model with at least one nn.Linear")
+        heads = dict(heads or {})
+        for name, h in heads.items():
+            if not isinstance(h, nn.Linear):
+                raise ValueError(f"nnviz draws nn.Linear heads only; {name!r} is a {type(h).__name__}")
+            if not any(h is l for l in found):
+                raise ValueError(f"head {name!r} isn't a layer of the model")
+        if len({id(h) for h in heads.values()}) < len(heads):
+            raise ValueError("each head can be given only once")
+        if len({h.in_features for h in heads.values()}) > 1:
+            raise ValueError("nnviz needs every head to read the same features (the same in_features)")
+        self.heads = list(heads.values())
+        chain = [l for l in found if not any(l is h for h in self.heads)]
+        self._parts = chain + self.heads                     # every layer with a hook, heads last
+        self._pos = [next(i for i, l in enumerate(found) if l is p) for p in self._parts]   # place in _layers(model)
+        self._shapes = _shape(found)
+        self.layers = chain + ([_Heads(self.heads)] if self.heads else [])   # what's drawn: the heads as one layer
         self.kinds = _kinds(self.layers)
         self.has_maps = "maps" in self.kinds
         first = self.layers[0]
@@ -131,10 +171,11 @@ class Tracer:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
         self._mode = None      # None: ignore forwards; "all": keep every forward; "grad": only grad-enabled ones
-        self._calls = []       # one entry per forward pass: [(input, output) per layer]
+        self._calls = []       # one entry per forward pass: [(input, output) per hooked layer, heads last]
         self._flat = []        # per-sample shapes of what nn.Flatten layers flattened, while capturing
         self._grids = {}       # column -> (channels, height, width) for maps that reach a Linear flattened
-        self._hooks = [l.register_forward_hook(self._hook) for l in self.layers]
+        self._hooks = [l.register_forward_hook(lambda m, i, o, k=k: self._hook(k, i, o))
+                       for k, l in enumerate(self._parts)]
         self._hooks += [m.register_forward_hook(self._flatten_hook) for m in model.modules()
                         if isinstance(m, nn.Flatten)]
 
@@ -149,16 +190,42 @@ class Tracer:
             "layer_names": layer_names or (["Input"] + [f"Hidden {i}" for i in range(1, last)] + ["Output"]),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        if self.heads:
+            header["heads"] = [{"name": n, "size": h.out_features} for n, h in heads.items()]
         self.path.write_text(json.dumps(header) + "\n")
 
-    def _hook(self, module, inputs, output):
+    def _hook(self, k, inputs, output):
         if self._mode is None or (self._mode == "grad" and not torch.is_grad_enabled()):
             return
-        i = self.layers.index(module)
-        if i == 0:
-            self._calls.append([None] * len(self.layers))
+        if k == 0:
+            self._calls.append([None] * len(self._parts))
         if self._calls:
-            self._calls[-1][i] = (inputs[0], output)
+            self._calls[-1][k] = (inputs[0], output)
+
+    def merge(self, parts, dim):
+        """One entry per hooked layer (heads last) -> one per drawn layer: the heads' entries
+        joined along dim into the last one."""
+        n = len(self._parts) - len(self.heads)
+        if not self.heads:
+            return list(parts)
+        return list(parts[:n]) + [torch.cat(list(parts[n:]), dim=dim)]
+
+    def _drawn(self, call):
+        """A forward pass's (input, output) per hooked layer -> per drawn layer: the heads become
+        one layer, whose input is the features they all read and whose output is theirs joined."""
+        if not self.heads:
+            return call
+        n = len(self._parts) - len(self.heads)
+        return call[:n] + [(call[n][0], self.merge([out for _, out in call], -1)[-1])]
+
+    def weights(self, state=None):
+        """Every drawn layer's weight matrix, detached: as it is now, or as in `state` (a state_dict)."""
+        if state is None:
+            ws = [p.weight.detach() for p in self._parts]
+        else:
+            names = {id(p): n for n, p in self.model.named_parameters()}
+            ws = [state[names[id(p.weight)]] for p in self._parts]
+        return self.merge(ws, 0)
 
     def _flatten_hook(self, module, inputs, output):
         if self._mode is not None:
@@ -208,12 +275,17 @@ class Record:
         self.step = step
         self.meta = {k: _fmt(v) for k, v in meta.items()}
         self.stages = []
-        # weights as they are now, before this step's optimizer.step()
-        self._before = {k: v.detach().clone() for k, v in tracer.model.state_dict().items()}
+        # weights as they are now, before this step's optimizer.step(); update() moves this on
+        self._before = self._snapshot()
 
     # -- helpers ---------------------------------------------------------------------------
 
+    def _snapshot(self):
+        return {k: v.detach().clone() for k, v in self.t.model.state_dict().items()}
+
     def _capture(self, mode, fn):
+        """Run fn with the hooks listening. Returns its result and every complete forward pass it ran
+        (one that reached every hooked layer, each head included), one (input, output) per hooked layer."""
         t = self.t
         t._mode, t._calls, t._flat = mode, [], []
         try:
@@ -280,25 +352,37 @@ class Record:
 
     def _run_other(self, model, x):
         """Run another network with the watched one's layer shapes, no gradient. Returns its output,
-        one (input, output) per layer, and those layers."""
-        layers = _layers(model)
-        if _shape(layers) != _shape(self.t.layers):
+        one (input, output) per drawn layer, and its drawn layers."""
+        t = self.t
+        found = _layers(model)
+        if _shape(found) != t._shapes:
             raise ValueError(f"model= needs the watched network's layer sizes and shapes "
-                             f"{_shape(self.t.layers)}, got {_shape(layers)}")
-        call = [None] * len(layers)
+                             f"{t._shapes}, got {_shape(found)}")
+        parts = [found[i] for i in t._pos]                   # its layers in the places the watched one's are
+        call = [None] * len(parts)
         hooks = [l.register_forward_hook(lambda m, i, o, k=k: call.__setitem__(k, (i[0], o)))
-                 for k, l in enumerate(layers)]
-        hooks += [m.register_forward_hook(self.t._flatten_hook) for m in model.modules()
+                 for k, l in enumerate(parts)]
+        hooks += [m.register_forward_hook(t._flatten_hook) for m in model.modules()
                   if isinstance(m, nn.Flatten)]
-        self.t._mode, self.t._flat = "other", []
+        t._mode, t._flat = "other", []
         try:
             with torch.no_grad():
                 out = model(x)
         finally:
-            self.t._mode = None
+            t._mode = None
             for h in hooks:
                 h.remove()
-        return out, call, layers
+        if any(c is None for c in call):
+            raise RuntimeError("model= ran without reaching every layer" + (", every head included" if t.heads else ""))
+        n = len(parts) - len(t.heads)
+        layers = parts[:n] + ([_Heads(parts[n:])] if t.heads else [])
+        return out, t._drawn(call), layers
+
+    def _last_pass(self, calls, what):
+        if not calls:
+            raise RuntimeError(f"{what} ran no complete forward pass of the model"
+                               + (" (one that runs every head)" if self.t.heads else ""))
+        return calls[-1]
 
     # -- stages ----------------------------------------------------------------------------
 
@@ -306,12 +390,13 @@ class Record:
         """Run the model on x (one input, or a batch with `row` picking the one to draw), no gradient.
         output_names relabels the outputs for this stage only (say, Q(s', ...) for a next state).
         model runs a different network with the same layer sizes instead (a target network, an EMA
-        copy), and the stage draws its activations and weights. Returns the output so you can use it."""
+        copy), and the stage draws its activations and weights. Returns what the model returns, so you
+        can use it."""
         x, row = self._row(x, row)
         if model is None or model is self.t.model:
             with torch.no_grad():
                 out, calls = self._capture("all", lambda: self.t.model(x))
-            call, layers = calls[-1], self.t.layers
+            call, layers = self.t._drawn(self._last_pass(calls, "the model")), self.t.layers
         else:
             out, call, layers = self._run_other(model, x)
         self.stages.append({
@@ -327,22 +412,25 @@ class Record:
         """One sample's backward pass. loss_fn() computes the loss for that sample alone and runs the
         model inside it (forwards under torch.no_grad(), like a TD target, are ignored). Gradients come
         from torch.autograd.grad, so .grad, the optimizer and your training step are untouched.
-        Returns the loss."""
+        An output the loss doesn't use gets a gradient of 0. Returns the loss."""
+        t = self.t
         loss, calls = self._capture("grad", loss_fn)
         if not calls:
-            raise RuntimeError("loss_fn ran no forward pass of the model with gradients enabled")
+            raise RuntimeError("loss_fn ran no forward pass of the model with gradients enabled"
+                               + (" that reached every head" if t.heads else ""))
         if len(calls) > 1:
             warnings.warn("loss_fn ran the model more than once with gradients on; drawing the last pass")
-        call = calls[-1]
-        pre = [out for _, out in call]                      # z = Wx + b for every layer, last one = output
-        weights = [l.weight for l in self.t.layers]
+        raw = calls[-1]
+        call = t._drawn(raw)
+        pre = [out for _, out in raw]                       # z = Wx + b for every hooked layer, heads last
+        weights = [p.weight for p in t._parts]
         grads = torch.autograd.grad(loss, pre + weights, allow_unused=True, retain_graph=False)
-        g_pre = [torch.zeros_like(z) if g is None else g for z, g in zip(pre, grads[:len(pre)])]
-        g_w = [torch.zeros_like(w) if g is None else g for w, g in zip(weights, grads[len(pre):])]
+        g_pre = t.merge([torch.zeros_like(z) if g is None else g for z, g in zip(pre, grads[:len(pre)])], -1)
+        g_w = t.merge([torch.zeros_like(w) if g is None else g for w, g in zip(weights, grads[len(pre):])], 0)
         self.stages.append({
             "name": name, "mode": "backward", "note": note, "groups": _groups(groups),
             "acts": self._acts(call, row),
-            "w": self._edges([w.detach() for w in weights]),
+            "w": self._edges(t.weights()),
             # the gradient at each layer's output z, drawn in the column that layer feeds
             "g_unit": [None] + [self._column(k + 1, g[row], call) for k, g in enumerate(g_pre)],
             "g_w": self._edges(g_w, how="norm"),
@@ -352,12 +440,13 @@ class Record:
         return loss.detach()
 
     def update(self, name, x=None, row=0, note="", groups=None):
-        """Call after optimizer.step(). Draws every weight's change; with x, also the output on x
-        before and after the step (did the step move it where the loss wanted?)."""
-        model = self.t.model
-        names = {id(p): n for n, p in model.named_parameters()}
-        after = [l.weight.detach() for l in self.t.layers]
-        dw = [w - self._before[names[id(l.weight)]] for w, l in zip(after, self.t.layers)]
+        """Call after optimizer.step(). Draws how far every weight moved since the record began, or
+        since the record's previous update stage if it has one (so a step of several phases can show
+        each phase's change). With x, also the output on x before and after (did the step move it where
+        the loss wanted?)."""
+        t, model = self.t, self.t.model
+        after = t.weights()
+        dw = [w - b for w, b in zip(after, t.weights(self._before))]
         stage = {
             "name": name, "mode": "update", "note": note, "groups": _groups(groups),
             "dw": self._edges(dw),
@@ -367,12 +456,15 @@ class Record:
         if x is not None:
             x, row = self._row(x, row)
             with torch.no_grad():
-                out_before = functional_call(model, self._before, (x,))[row]
-                out, calls = self._capture("all", lambda: model(x))
-            stage["acts"] = self._acts(calls[-1], row)
+                _, before = self._capture("all", lambda: functional_call(model, self._before, (x,)))
+                _, calls = self._capture("all", lambda: model(x))
+            call = t._drawn(self._last_pass(calls, "the model"))
+            out_before = t._drawn(self._last_pass(before, "the model"))[-1][1][row]
+            stage["acts"] = self._acts(call, row)
             stage["out_before"] = [_num(v) for v in out_before]
-            stage["out_after"] = [_num(v) for v in out[row]]
+            stage["out_after"] = [_num(v) for v in call[-1][1][row]]
         self.stages.append(stage)
+        self._before = self._snapshot()                     # the next update stage starts from here
 
     def panel(self, groups):
         """Add side-panel groups to the stage just recorded, for numbers that only exist after it ran

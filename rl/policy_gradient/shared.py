@@ -68,14 +68,16 @@ def mean_kl(old_logits, new_logits):
     return per_row.mean()
 
 def train_shared(env, net, optimizer, iterations, batch_episodes, seed, gamma=0.99, lam=0.95,
-                 value_coef=0.5, steps=1, critic_steps=0, bootstrap_at_time_limit=True, on_iteration=None):
+                 value_coef=0.5, steps=1, critic_steps=0, bootstrap_at_time_limit=True, on_iteration=None,
+                 on_batch=None):
     """Actor-critic with one network (a TwoHeads) and one optimizer over all of it. Each iteration plays
     batch_episodes episodes with net.logits and grades every push once, with GAE over the TD errors
     from net.values as it is. Then it takes `steps` steps on combined_loss with those fixed grades, and
     `critic_steps` steps on value_coef * critic_loss alone. Calls on_iteration(iteration, episodes,
     grades, kl_combined, kl_critic), where the two KLs say how far the policy moved across the combined
-    steps and across the critic-only steps, on the batch's own observations. Returns each iteration's
-    episode totals."""
+    steps and across the critic-only steps, on the batch's own observations. on_batch(iteration,
+    episodes, grades) is called once the batch is graded, before any step (nnviz's watcher in viz.py
+    starts each record there). Returns each iteration's episode totals."""
     generator = torch.Generator().manual_seed(seed)  # one generator for every action draw
     history = []
     for iteration in range(iterations):
@@ -97,6 +99,8 @@ def train_shared(env, net, optimizer, iterations, batch_episodes, seed, gamma=0.
         grades = gae(deltas, episode_ends(episodes), gamma, lam)
         with torch.no_grad():
             played = net.logits(rows.obs)  # the policy that played this batch
+        if on_batch is not None:
+            on_batch(iteration, episodes, grades)
 
         # 3. steps on the combined loss: the actor's term and the critic's, one backward() each
         for _ in range(steps):
