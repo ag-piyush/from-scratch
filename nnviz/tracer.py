@@ -400,7 +400,7 @@ class Record:
         else:
             out, call, layers = self._run_other(model, x)
         self.stages.append({
-            "name": name, "mode": "forward", "note": note, "groups": _groups(groups),
+            "name": name, "mode": "forward", "note": note, "groups": _groups(groups), **self._frozen(),
             "acts": self._acts(call, row),
             "w": self._edges([l.weight.detach() for l in layers]),
             **({"flow": self._flow(call, layers, row)} if self.t.has_maps else {}),
@@ -412,7 +412,9 @@ class Record:
         """One sample's backward pass. loss_fn() computes the loss for that sample alone and runs the
         model inside it (forwards under torch.no_grad(), like a TD target, are ignored). Gradients come
         from torch.autograd.grad, so .grad, the optimizer and your training step are untouched.
-        An output the loss doesn't use gets a gradient of 0. Returns the loss."""
+        An output the loss doesn't use gets a gradient of 0, and so does a frozen layer (weights with
+        requires_grad False): autograd computes nothing for it, or for the layers before it that only
+        feed frozen ones. Returns the loss."""
         t = self.t
         loss, calls = self._capture("grad", loss_fn)
         if not calls:
@@ -424,11 +426,17 @@ class Record:
         call = t._drawn(raw)
         pre = [out for _, out in raw]                       # z = Wx + b for every hooked layer, heads last
         weights = [p.weight for p in t._parts]
-        grads = torch.autograd.grad(loss, pre + weights, allow_unused=True, retain_graph=False)
+        wanted = pre + weights
+        live = [k for k, v in enumerate(wanted) if v.requires_grad]   # frozen layers aren't in the graph at all
+        grads = [None] * len(wanted)
+        if live and loss.requires_grad:
+            got = torch.autograd.grad(loss, [wanted[k] for k in live], allow_unused=True, retain_graph=False)
+            for k, g in zip(live, got):
+                grads[k] = g
         g_pre = t.merge([torch.zeros_like(z) if g is None else g for z, g in zip(pre, grads[:len(pre)])], -1)
         g_w = t.merge([torch.zeros_like(w) if g is None else g for w, g in zip(weights, grads[len(pre):])], 0)
         self.stages.append({
-            "name": name, "mode": "backward", "note": note, "groups": _groups(groups),
+            "name": name, "mode": "backward", "note": note, "groups": _groups(groups), **self._frozen(),
             "acts": self._acts(call, row),
             "w": self._edges(t.weights()),
             # the gradient at each layer's output z, drawn in the column that layer feeds
@@ -448,7 +456,7 @@ class Record:
         after = t.weights()
         dw = [w - b for w, b in zip(after, t.weights(self._before))]
         stage = {
-            "name": name, "mode": "update", "note": note, "groups": _groups(groups),
+            "name": name, "mode": "update", "note": note, "groups": _groups(groups), **self._frozen(),
             "dw": self._edges(dw),
             "w": self._edges(after),
             "ratio": [_num(d.norm() / (w.norm() + 1e-12)) for d, w in zip(dw, after)],
@@ -466,6 +474,11 @@ class Record:
         self.stages.append(stage)
         self._before = self._snapshot()                     # the next update stage starts from here
 
+    def _frozen(self):
+        """{"frozen": [...]}, one flag per hooked layer (heads last), when any of them is frozen."""
+        flags = [not p.weight.requires_grad for p in self.t._parts]
+        return {"frozen": flags} if any(flags) else {}
+
     def panel(self, groups):
         """Add side-panel groups to the stage just recorded, for numbers that only exist after it ran
         (say, the greedy action from forward()'s output)."""
@@ -473,7 +486,7 @@ class Record:
 
     def info(self, name, note="", groups=None):
         """A stage with no network work: only numbers for the side panel."""
-        self.stages.append({"name": name, "mode": "none", "note": note, "groups": _groups(groups)})
+        self.stages.append({"name": name, "mode": "none", "note": note, "groups": _groups(groups), **self._frozen()})
 
     def save(self):
         """Append this record to the trace file."""

@@ -573,3 +573,65 @@ def test_heads_it_cannot_draw_are_refused(tmp_path, heads, match):
 def test_a_two_headed_model_without_heads_is_refused(tmp_path):
     with pytest.raises(ValueError, match="in order"):
         Tracer(TwoHeaded(), tmp_path / "t.jsonl")
+
+
+# ---- frozen layers: weights with requires_grad False ----------------------------------------------
+
+def test_a_frozen_layer_gets_no_gradient_and_the_rest_the_usual_one(tmp_path):
+    """Body frozen, one head frozen: autograd never reaches them, so the backward stage draws zeros
+    there (and, say, for the input layer feeding only frozen ones) and plain autograd's numbers for
+    the head that still learns."""
+    model = TwoHeaded()
+    model.body.requires_grad_(False)
+    model.first.requires_grad_(False)
+    tr = Tracer(model, tmp_path / "t.jsonl", units=16, heads=heads_of(model))
+    x = torch.randn(4, 4)
+    rec = tr.begin(0)
+    rec.backward("B", lambda: (model(x[:1])[1][0, 0] - 2.0) ** 2)
+    st = rec.stages[0]
+    assert all(v == 0.0 for k in (1, 2) for v in st["g_unit"][k])         # no gradient in the body
+    assert st["g_unit"][3][:2] == [0.0, 0.0] and st["g_unit"][3][2] != 0.0
+    assert all(v == 0.0 for row in st["g_w"][0] + st["g_w"][1] + st["g_w"][2][:2] for v in row)
+    ref = TwoHeaded()
+    out = ref.second(ref.body(x[:1]))
+    out.retain_grad()
+    ((out[0, 0] - 2.0) ** 2).backward()
+    assert close(st["g_unit"][3][2], out.grad[0, 0]) and close(st["g_w"][2][2], ref.second.weight.grad[0])
+    assert all(p.grad is None for p in model.parameters())
+
+
+def test_every_stage_says_which_layers_are_frozen(tmp_path):
+    model = TwoHeaded()
+    tr = Tracer(model, tmp_path / "t.jsonl", heads=heads_of(model))
+    x = torch.randn(4, 4)
+    rec = tr.begin(0)
+    rec.forward("Nothing frozen", x)
+    model.body[0].requires_grad_(False)
+    model.first.requires_grad_(False)
+    opt = torch.optim.SGD([p for p in model.parameters() if p.requires_grad], lr=0.1)
+    rec.forward("F", x)
+    rec.backward("B", lambda: model(x[:1])[1].sum())
+    (model(x)[1] ** 2).mean().backward()
+    opt.step()
+    rec.update("U", x[0])
+    rec.info("I")
+    assert "frozen" not in rec.stages[0]                                   # old traces stay as they were
+    for st in rec.stages[1:]:
+        assert st["frozen"] == [True, False, True, False]                  # one per hooked layer, heads last
+    assert all(v == 0.0 for row in rec.stages[3]["dw"][0] for v in row)
+
+
+def test_a_loss_that_reaches_no_trainable_weight_draws_zeros(tmp_path):
+    model = mlp()
+    model.requires_grad_(False)
+    rec = Tracer(model, tmp_path / "t.jsonl").begin(0)
+    rec.backward("B", lambda: model(torch.randn(1, 4)).sum())
+    st = rec.stages[0]
+    assert all(v == 0.0 for col in st["g_unit"][1:] for v in col) and all(n == 0.0 for n in st["norm_g"])
+
+
+def test_a_loss_cut_off_from_the_network_draws_zeros(tmp_path):
+    model = mlp()
+    rec = Tracer(model, tmp_path / "t.jsonl").begin(0)
+    rec.backward("B", lambda: model(torch.randn(1, 4)).detach().sum())   # the pass ran, the loss doesn't depend on it
+    assert all(v == 0.0 for col in rec.stages[0]["g_unit"][1:] for v in col)

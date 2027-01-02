@@ -24,13 +24,14 @@ def trainable(module):
     return [p for p in module.parameters() if p.requires_grad]
 
 def fit_value_head(net, env, optimizer, iterations, batch_episodes, seed, gamma=0.99, steps=20,
-                   set_to_none=True, on_iteration=None):
+                   set_to_none=True, on_iteration=None, on_batch=None):
     """Fits a TwoHeads' value head on batches played by its own policy. Each iteration plays
     batch_episodes episodes with net.logits, then takes `steps` steps on critic_loss, clearing
     gradients with zero_grad(set_to_none=set_to_none) before each one. It freezes nothing and builds
     no optimizer: which weights move is decided by the caller's freeze() calls and by what
-    `optimizer` holds and remembers. Calls on_iteration(iteration, episodes). Returns each
-    iteration's episode totals."""
+    `optimizer` holds and remembers. Calls on_iteration(iteration, episodes), and on_batch(iteration,
+    episodes) once the batch is played, before any step (nnviz's watcher in viz.py starts each record
+    there). Returns each iteration's episode totals."""
     generator = torch.Generator().manual_seed(seed)  # one generator for every action draw
     history = []
     for iteration in range(iterations):
@@ -40,6 +41,8 @@ def fit_value_head(net, env, optimizer, iterations, batch_episodes, seed, gamma=
             first = iteration == 0 and k == 0
             episodes.append(play_transitions(env, net.logits, generator, seed=seed if first else None))
         rows = Transitions(*[torch.cat(field) for field in zip(*episodes)])
+        if on_batch is not None:
+            on_batch(iteration, episodes)
 
         # 2. fit the value head: the critic's loss alone, the target recomputed every step
         for _ in range(steps):

@@ -3,6 +3,7 @@ on CartPole-v1, then check whether the "frozen" part moved and whether the polic
 
     uv run python -m rl.policy_gradient.run_freeze                  # 5 seeds, 20 value-head batches each
     uv run python -m rl.policy_gradient.run_freeze --seeds 1        # quick look
+    uv run python -m rl.policy_gradient.run_freeze --seeds 1 --trace zeroed   # step through the fitting (nnviz)
 
 For each seed, this first trains TwoHeads(4, 2) exactly as run_shared's "one combined step" setting
 does (same seed, same code, same numbers), and keeps the network, the Adam optimizer it trained
@@ -25,6 +26,11 @@ before and after, and the value head's value of those episodes' first states bef
 next to the 99.3 a 500-step episode is worth there with γ = 0.99.
 
 Writes rl/policy_gradient/results/freeze_run.json.
+
+--trace SETTING fits that setting only (set-to-none, zeroed, new-optimizer or fresh-head: the four above,
+in order) and records seed 0's value-head fitting into runs/freeze_SETTING_seed0.jsonl, one batch in
+every --trace-every (every batch by default), and opens the nnviz viewer on it (see viz.py). A traced
+run writes its results JSON to runs/ instead of results/.
 """
 
 import argparse
@@ -41,6 +47,7 @@ from rl.policy_gradient.run_actor_critic import CRITIC_STEPS, FULL, GAMMA, mean_
 from rl.policy_gradient.run_reinforce import BATCH, EVAL_EPISODES, EVAL_SEED, ITERATIONS, LR, greedy_returns
 from rl.policy_gradient.run_shared import LAM, VALUE_COEF
 from rl.policy_gradient.shared import TwoHeads, mean_kl, train_shared
+import rl.policy_gradient.viz as viz
 
 FIT_ITERATIONS, FIT_SEED, HEAD_SEED = 20, 40_000, 50_000
 RESULTS = pathlib.Path(__file__).parent / "results"
@@ -51,6 +58,7 @@ SETTINGS = {  # name: how the value head is fitted once the body and the policy 
     "new optimizer on the value head": dict(optimizer="new", set_to_none=False, fresh_head=False),
     "fresh value head, new optimizer": dict(optimizer="new", set_to_none=False, fresh_head=True),
 }
+TRACE = dict(zip(("set-to-none", "zeroed", "new-optimizer", "fresh-head"), SETTINGS))  # --trace's names for them
 
 
 def train_policy(seed, iterations, batch, lr):
@@ -102,19 +110,31 @@ def measure(trained, net, obs):
             "policy_head_max_change": float(head.max()), "policy_kl": kl}
 
 
-def run(seed, iterations, batch, lr, fit_iterations=FIT_ITERATIONS):
-    """Trains one policy from seed, then fits its value head each way. Returns a dict for the results file."""
+def run(seed, iterations, batch, lr, fit_iterations=FIT_ITERATIONS, settings=SETTINGS, trace=None, trace_every=1):
+    """Trains one policy from seed, then fits its value head each way in `settings`. Returns a dict for
+    the results file. trace: a .jsonl path to record the fitting into for the nnviz viewer (viz.py), one
+    batch in every trace_every; only with a single setting. Recording changes nothing about the run."""
+    if trace and len(settings) != 1:
+        raise ValueError("trace records one setting's fitting: pass settings with exactly one entry")
     t0 = time.time()
     trained, optimizer, history = train_policy(seed, iterations, batch, lr)
     out = {"seed": seed, "returns": history, "greedy": greedy_returns(trained.logits, EVAL_EPISODES, EVAL_SEED),
            "start_values": start_values(trained.values), "settings": {}}
-    for name, how in SETTINGS.items():
+    for name, how in settings.items():
         net, opt = carry_on(trained, optimizer, lr, how, head_seed=HEAD_SEED + seed)
         env = gym.make("CartPole-v1")
         first = []
+        tracer = handle = None
+        if trace:
+            tracer = viz.make_tracer(net, trace, trace_every, title=f"{viz.FIT_TITLE} · {name}")
+            handle = viz.watch_fit(net, opt, tracer, fit_iterations, seed, GAMMA, CRITIC_STEPS)
         fit = fit_value_head(net, env, opt, fit_iterations, batch, seed=FIT_SEED + seed, gamma=GAMMA,
                              steps=CRITIC_STEPS, set_to_none=how["set_to_none"],
-                             on_iteration=lambda i, episodes: first.append(episodes) if i == 0 else None)
+                             on_iteration=lambda i, episodes: first.append(episodes) if i == 0 else None,
+                             on_batch=handle.on_batch if handle else None)
+        if handle:
+            handle.remove()
+            tracer.close()
         env.close()
         obs = torch.cat([e.obs for e in first[0]])
         out["settings"][name] = {
@@ -127,16 +147,30 @@ def run(seed, iterations, batch, lr, fit_iterations=FIT_ITERATIONS):
     return out
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--seeds", type=int, default=5)
     p.add_argument("--iterations", type=int, default=ITERATIONS)
     p.add_argument("--batch", type=int, default=BATCH)
     p.add_argument("--lr", type=float, default=LR)
     p.add_argument("--fit-iterations", type=int, default=FIT_ITERATIONS)
-    args = p.parse_args()
+    p.add_argument("--trace", choices=list(TRACE), help="fit this setting only, record seed 0's fitting and "
+                                                          "open the nnviz viewer")
+    p.add_argument("--trace-every", type=int, default=1, help="batches between recorded ones (default 1)")
+    args = p.parse_args(argv)
 
-    runs = [run(seed, args.iterations, args.batch, args.lr, args.fit_iterations) for seed in range(args.seeds)]
+    settings, trace = SETTINGS, None
+    if args.trace:
+        from nnviz.server import serve
+        settings = {TRACE[args.trace]: SETTINGS[TRACE[args.trace]]}
+        trace = pathlib.Path("runs") / f"freeze_{args.trace}_seed0.jsonl"
+        trace.unlink(missing_ok=True)
+        print(f"nnviz viewer: {serve(trace)}  (records seed 0, {TRACE[args.trace]}: one batch in every "
+              f"{args.trace_every}; the policy trains first)\n")
+
+    runs = [run(seed, args.iterations, args.batch, args.lr, args.fit_iterations, settings=settings,
+                **(dict(trace=trace, trace_every=args.trace_every) if trace and seed == 0 else {}))
+            for seed in range(args.seeds)]
 
     before_greedy = mean_se([np.mean(r["greedy"]) for r in runs])
     before_v = mean_se([np.mean(r["start_values"]) for r in runs])
@@ -144,7 +178,7 @@ def main():
           f"value of the evaluation starts {before_v[0]:.1f} ± {before_v[1]:.1f} "
           f"(a 500-step episode is worth {(1 - GAMMA ** FULL) / (1 - GAMMA):.1f} there)")
     print("\nafter freezing the body and the policy head and fitting the value head (mean ± 1 SE over seeds)")
-    for name in SETTINGS:
+    for name in settings:
         rows = [r["settings"][name] for r in runs]
         cols = [("body max change", "body_max_change", "{:.4f}"), ("body share changed", "body_share_changed", "{:.0%}"),
                 ("policy-head max change", "policy_head_max_change", "{:.4f}"), ("policy KL", "policy_kl", "{:.4f}")]
@@ -156,14 +190,19 @@ def main():
         print(f"    greedy {g[0]:.1f} ± {g[1]:.1f} (seeds whose greedy scores changed: {changed} of {len(runs)}) | "
               f"value of the starts {v[0]:.1f} ± {v[1]:.1f}")
 
-    RESULTS.mkdir(exist_ok=True)
-    path = RESULTS / "freeze_run.json"
+    # a traced run is a look, not a result: keep it out of results/ (runs/ is gitignored)
+    folder = pathlib.Path("runs") if trace else RESULTS
+    folder.mkdir(exist_ok=True)
+    path = folder / "freeze_run.json"
     config = {"env": "CartPole-v1", "lr": args.lr, "gamma": GAMMA, "lam": LAM, "value_coef": VALUE_COEF,
               "batch_episodes": args.batch, "iterations": args.iterations, "fit_iterations": args.fit_iterations,
               "fit_steps": CRITIC_STEPS, "fit_seed": FIT_SEED, "head_seed": HEAD_SEED,
-              "eval_episodes": EVAL_EPISODES, "eval_seed": EVAL_SEED, "settings": SETTINGS}
+              "eval_episodes": EVAL_EPISODES, "eval_seed": EVAL_SEED, "settings": settings}
     path.write_text(json.dumps({"config": config, "runs": runs}))
     print(f"wrote {path}")
+    if trace:
+        print(f"trace saved: {trace}  (reopen later: uv run python -m nnviz {trace})")
+        input("done. The viewer stays up until you press Enter here... ")
 
 
 if __name__ == "__main__":

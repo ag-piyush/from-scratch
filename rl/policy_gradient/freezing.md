@@ -27,6 +27,7 @@ optimizer = torch.optim.Adam(trainable(net), lr=1e-2)  # the value head and noth
 uv run pytest rl/policy_gradient/test_freeze.py rl/policy_gradient/test_run_freeze.py
 uv run python -m rl.policy_gradient.run_freeze                  # 5 seeds
 uv run python -m rl.policy_gradient.run_freeze --seeds 1        # quick look
+uv run python -m rl.policy_gradient.run_freeze --seeds 1 --trace zeroed   # step through the fitting (see Watching it)
 ```
 
 `run_freeze` first trains `TwoHeads(4, 2)` from each seed exactly as [one network](shared-body.md)'s one-combined-step setting does: same code, same seed, same numbers. It keeps the network, the Adam optimizer it trained with, and the gradients its last step left behind. Then, from that same point each time, it freezes the body and the policy head and fits the value head for 20 batches of 10 episodes, 20 steps per batch, four ways:
@@ -74,7 +75,37 @@ Mean ± 1 standard error over the 5 seeds. The KL is from the trained policy to 
 
 ### Gotcha
 
-`requires_grad_(False)` freezes autograd, not the optimizer. An optimizer keeps every weight it was handed, and its memory of each, until you build a new one. Whenever such a weight's `.grad` is a tensor of zeros rather than `None`, Adam steps it anyway, by about lr × m / √v, and keeps doing so until that memory fades. Here that moved 72% of a "frozen" body and cut three greedy scores by 148 to 257 steps, with no error and no warning. PyTorch's default `zero_grad()` sets gradients to `None`, which is why the default is safe; `zero_grad(set_to_none=False)`, older code, or a hand-written `p.grad.zero_()` all bring the trap back. The fix that doesn't depend on any of that: freeze, then build the optimizer from `trainable(net)`.
+`requires_grad_(False)` freezes autograd, not the optimizer. An optimizer keeps every weight it was handed, and its memory of each, until you build a new one. Whenever such a weight's `.grad` is a tensor of zeros rather than `None`, Adam steps it anyway, by about lr × m / √v, and keeps doing so until that memory fades. Here that moved 72% of a "frozen" body and cut three greedy scores by 148 to 257 steps, with no error and no warning. [Watching it](#watching-it) shows one batch of it: no gradient reaches the body, and it moves anyway. PyTorch's default `zero_grad()` sets gradients to `None`, which is why the default is safe; `zero_grad(set_to_none=False)`, older code, or a hand-written `p.grad.zero_()` all bring the trap back. The fix that doesn't depend on any of that: freeze, then build the optimizer from `trainable(net)`.
+
+## Watching it
+
+`--trace` fits one setting and records seed 0's value-head fitting into `runs/freeze_SETTING_seed0.jsonl`, one batch in every `--trace-every` (every batch by default), then opens the [nnviz](../../nnviz/README.md) viewer at http://127.0.0.1:8766/, which fills in as the value head is fitted:
+
+```bash
+uv run python -m rl.policy_gradient.run_freeze --seeds 1 --trace zeroed          # same optimizer, gradients zeroed
+uv run python -m rl.policy_gradient.run_freeze --seeds 1 --trace set-to-none     # same optimizer, gradients set to None
+uv run python -m rl.policy_gradient.run_freeze --seeds 1 --trace new-optimizer   # a new optimizer on the value head
+uv run python -m rl.policy_gradient.run_freeze --seeds 1 --trace fresh-head      # a fresh value head, new optimizer
+```
+
+The policy trains first, untraced. Then each recorded batch follows one push, picked at random, through four stages, and every frozen layer says so in its caption:
+
+- **Batch:** the frozen network on that push's observation, as it played the batch.
+- **Critic's term:** the push's share of the critic's loss. Only the value head still needs a gradient, so autograd stops there: nothing reaches the body or the policy head.
+- **The optimizer:** before the batch's first step, what that step will do to each part: whether the optimizer holds it, whether its `.grad` is `None` or zeros, and how far Adam will move it, worked out from what Adam remembers of it.
+- **After 20 steps:** what the batch's 20 steps changed, part by part, with the push's probability and V(s) before and after, and how far the policy moved over the whole batch (the KL).
+
+![nnviz on the first fitting batch in the zeroed setting, side by side. Left, the critic's term: an orange gradient ring on V(s) and orange lines into it only, with no ring anywhere in the body, whose columns are captioned frozen. Right, after the batch's 20 steps: coloured lines all through the frozen body, the left logit moved from 1.57 to 4.82 and the right from −0.137 to −3.42](img/trace-frozen-moved.png)
+
+*Seed 0's first fitting batch with the same optimizer and gradients zeroed, on the machine that drew these pictures. The policy it trained there differs from the run above (greedy 96 where that one's seed 0 had 334), so the numbers differ; what happens doesn't. Left: push 494 of 743, where the policy pushed left with probability 0.847. The critic's term sends −1.73 into V(s) and nothing into the logits, and autograd never reaches the frozen body. Right: after the batch's 20 steps, every frozen layer has moved anyway, body weights by up to 0.15 and policy-head weights by up to 0.014. This push's left logit went from 1.57 to 4.82, so p(left) went from 0.847 to 0.9997, and over the whole batch the policy moved by a KL of 1.32. The next batch averaged 13 steps an episode, where this one averaged 74.*
+
+![nnviz's optimizer stage for the same batch: the network dimmed, and a panel listing, for each part, that the optimizer holds it and that its .grad is zeros, with Adam's first step moving body weights by up to 0.0168 and 0.0143 and policy-head weights by up to 0.00152](img/trace-optimizer.png)
+
+*The optimizer stage of the same batch, before its first step. The optimizer still holds every weight, and the frozen ones' `.grad` is a tensor of zeros, so Adam's first step will move body weights by up to 0.017 and policy-head weights by up to 0.0015, with no gradient behind either. Traced with `--trace set-to-none` instead, the same panel says Adam skips them; with `--trace new-optimizer`, that they aren't in the optimizer at all.*
+
+With gradients set to `None`, the same batch plays out identically up to its update, then only the value head moves: every body and policy-head change is 0, the policy moves by a KL of 0, and the next batch averaged 60 steps.
+
+What each stage shows is set in `viz.py`. Tracing doesn't change the fit: `test_viz.py` checks that every setting's results come out identical with and without it. A traced run writes `freeze_run.json` to `runs/` rather than `results/`, so a quick look never overwrites a full run.
 
 ## How the code fits together
 
@@ -91,6 +122,7 @@ train_policy (run_shared's one combined step) ──▶ trained net + its Adam +
 
 - `freeze.py`: `freeze`, which turns off every gradient in a module; `trainable`, the parameters that still learn; and `fit_value_head`, which fits the value head with whatever optimizer it's given and freezes nothing itself.
 - `run_freeze.py` trains the policy, sets up each way of carrying on (`carry_on`), and measures what moved.
+- `viz.py`: what nnviz records for a fitting batch (see [Watching it](#watching-it)), including `adam_step`, the change Adam's next step will make to a weight. `fit_value_head` hands it each played batch through `on_batch`, and optimizer hooks tell it when the steps start and end.
 
 ## How it's checked
 
@@ -99,11 +131,13 @@ train_policy (run_shared's one combined step) ──▶ trained net + its Adam +
 - **fit_value_head.** With its body and policy head frozen and plain SGD, each iteration equals, step for step, gradient steps on the critic's loss with the target recomputed each time, and the frozen parts don't move. With nothing frozen it moves the body too: it neither freezes anything nor swaps the optimizer. It clears gradients before every step exactly as asked. Each iteration plays with the network the previous one left, every draw comes from one generator, only the first reset is seeded, and a CartPole run repeats exactly.
 - **The trap, as behaviour.** The optimizer a network trained with, carried on after freezing, moves the frozen body and policy head when gradients are zeroed, and leaves them alone when gradients are set to `None`. A new optimizer over `trainable(net)` never moves them, whatever `zero_grad` leaves behind.
 - **The run script.** The policy is trained exactly as the one-combined-step setting trains it. Each setting starts from the same trained network, frozen where it should be, with the optimizer its name says (the old one holding every weight and its memory, or a new one holding only the value head), and the trained network itself is left untouched.
+- **Watching it.** Every setting's results come out identical with and without tracing, and the followed push is drawn from the watcher's own random generator. Each record holds its four stages, for a push from the batch the fit trained on. The critic's term reaches only V(s), with no gradient in the frozen body. The optimizer stage says what each setting does to the frozen parts, and its step sizes are the largest changes the first step then makes; `adam_step` matches the change Adam makes, zero gradients and weight decay included. After the steps, the drawn changes and the panel's are the batch's own, the KL matches, and only the reused optimizer with zeroed gradients moves the body or the policy head. `--trace` fits only its setting and keeps its results out of `results/`.
 
 ## Builds on
 
 - [One network for actor and critic](shared-body.md): `TwoHeads`, `train_shared`, `mean_kl`, and the one-combined-step policy this starts from.
 - [Actor-critic](actor-critic.md): `play_transitions` and `critic_loss`.
+- [nnviz](../../nnviz/README.md): the viewer, which draws the two heads in one column and captions frozen layers.
 
 ## References
 

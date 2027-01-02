@@ -180,6 +180,18 @@ function edgePaths(X, Y, mats, colorOf, maxW = 3.2) {
 }
 
 function drawNet(st, fallbackActs) {
+  // st.frozen: one flag per layer with weights, heads last; a column is labelled frozen when the layer
+  // feeding it is, and each head when its own layer is
+  const frozen = st.frozen || [], manyHeads = heads().length > 1, chain = frozen.length - (manyHeads ? heads().length : 0);
+  const frozenColumn = (k) => k > 0 && k - 1 < chain && !!frozen[k - 1] && !(manyHeads && k === header.shown.length - 1);
+  const frozenHead = (h) => !!frozen[chain + h];
+  const frozenNote = (k) => {   // " · frozen" under a column; for the heads column, which heads are frozen
+    if (frozenColumn(k)) return " \u00b7 frozen";
+    if (!manyHeads || k !== header.shown.length - 1) return "";
+    const which = heads().map((h, i) => (frozenHead(i) ? h.name : null)).filter(Boolean);
+    if (!which.length) return "";
+    return which.length === heads().length ? " \u00b7 frozen" : ` \u00b7 ${which.join(", ").toLowerCase()} frozen`;
+  };
   const { X, Y, T } = layout(), last = X.length - 1;
   const acts = st.acts || fallbackActs;
   let edges = "", nodes = "", labels = "";
@@ -260,7 +272,8 @@ function drawNet(st, fallbackActs) {
     }
   });
   X.forEach((x, k) => {
-    labels += `<text x="${x}" y="452" text-anchor="middle" font-size="13" fill="${C.label2}">${esc(header.layer_names[k] ?? "")}</text>`;
+    const name = (header.layer_names[k] ?? "") + frozenNote(k);
+    labels += `<text x="${x}" y="452" text-anchor="middle" font-size="13" fill="${C.label2}">${esc(name)}</text>`;
   });
 
   const dim = mode === "none" ? ' opacity="0.35"' : "";

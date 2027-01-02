@@ -2,7 +2,7 @@
 
 When a network trains, one step is a lot happening at once: numbers flow forward through the layers, a gradient flows back, and every weight moves a little. Printing tensors doesn't show how those fit together. nnviz is a viewer for exactly one training step of a small network, drawn on one screen you can step through stage by stage.
 
-Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file. DQN on CartPole uses it to show a single update from the action taken to the weight change, and [behaviour cloning](../rl/behaviour_cloning/README.md#watching-it) uses it to show a classification update, where both outputs get a gradient, and how two drivers' labels pull a [policy head](../rl/behaviour_cloning/multimodality.md#watching-it) in opposite directions. [One network for actor and critic](../rl/policy_gradient/shared-body.md#watching-it) uses it to show where each term of a two-term loss sends its gradient, through a shared body into a policy head and a value head. It also draws small CNNs, with each conv layer's output as [feature maps](#feature-maps), and networks that end in several [heads](#heads).
+Every N steps it records the stages you name (a forward pass, one sample's backward pass, the weight update, plus any numbers you want beside them). It was built for this repo rather than rebuilt from a blank file. DQN on CartPole uses it to show a single update from the action taken to the weight change, and [behaviour cloning](../rl/behaviour_cloning/README.md#watching-it) uses it to show a classification update, where both outputs get a gradient, and how two drivers' labels pull a [policy head](../rl/behaviour_cloning/multimodality.md#watching-it) in opposite directions. [One network for actor and critic](../rl/policy_gradient/shared-body.md#watching-it) uses it to show where each term of a two-term loss sends its gradient, through a shared body into a policy head and a value head, and [freezing part of a network](../rl/policy_gradient/freezing.md#watching-it) to show an optimizer moving weights that autograd froze. It also draws small CNNs, with each conv layer's output as [feature maps](#feature-maps), and networks that end in several [heads](#heads).
 
 ![nnviz stepping through one training step of online DQN on CartPole: Act, Env step, Target, Loss, Backprop, Update](docs/viewer.gif)
 
@@ -89,6 +89,10 @@ The heads share the output column, one after another, each under its name. Stack
 
 A forward pass is drawn only if it ran every head, so a loss function for `backward()` should call the network itself, not a method that runs one head.
 
+## Frozen layers
+
+A layer whose weights have `requires_grad` off is frozen: autograd computes nothing for it, or for the layers before it that only feed frozen ones. The backward stage draws those with a gradient of 0, and every stage captions a frozen layer's column "· frozen" (for heads, the caption under the heads column names the frozen ones). The update stage still draws whatever the optimizer did to them, which is the point: a frozen layer with coloured lines after a step was moved by the optimizer, not by a gradient. [Freezing part of a network](../rl/policy_gradient/freezing.md#watching-it) shows it happening.
+
 ## Limits
 
 MLPs and small CNNs: `nn.Conv2d` layers (with `groups=1`) in a row, then `nn.Linear` layers, ending in a linear layer or in several linear heads that read the same features, with activations, pooling and a flatten between them. A model with skip connections, attention or recurrence isn't a single chain of layers, so nnviz can't draw it. Hidden layers show their first 8 units, and conv columns their first 8 feature maps (change both with `units=`). The trace stores only what's drawn, plus per-layer norms computed on the full matrices.
@@ -101,4 +105,4 @@ The gradient training uses is the batch mean, but the screen follows one sample.
 
 ## How it's checked
 
-Every number on the screen is checked against plain PyTorch on the same model (activations, one sample's gradients, weight changes, for a CNN each map and each kernel's summary, and for a network with heads each head's outputs and gradients, with 0 for a head the loss doesn't use), and tracing never changes training: `uv run pytest nnviz`.
+Every number on the screen is checked against plain PyTorch on the same model (activations, one sample's gradients, weight changes, for a CNN each map and each kernel's summary, for a network with heads each head's outputs and gradients, with 0 for a head the loss doesn't use, and 0 for a frozen layer), and tracing never changes training: `uv run pytest nnviz`.

@@ -22,10 +22,11 @@ The contract
         weights aren't the optimizer's business at all.
 
     fit_value_head(net, env, optimizer, iterations, batch_episodes, seed, gamma=0.99, steps=20,
-                   set_to_none=True, on_iteration=None) -> history
+                   set_to_none=True, on_iteration=None, on_batch=None) -> history
         net is a TwoHeads. Each iteration:
         1. plays batch_episodes episodes with play_transitions on net.logits, one generator seeded
-           with `seed` for every draw, and only the run's very first reset seeded;
+           with `seed` for every draw, and only the run's very first reset seeded, then calls
+           on_batch(iteration, episodes), if given, before any step (nnviz's watcher starts there);
         2. takes `steps` optimizer steps on critic_loss(net.values, rows, gamma), each one
            optimizer.zero_grad(set_to_none=set_to_none), backward(), optimizer.step();
         3. calls on_iteration(iteration, episodes), if given.
@@ -226,7 +227,18 @@ def test_trainable_of_a_frozen_module_is_empty():
 def test_fit_defaults():
     defaults = {k: v.default for k, v in inspect.signature(fz.fit_value_head).parameters.items()
                 if v.default is not inspect.Parameter.empty}
-    assert defaults == {"gamma": 0.99, "steps": 20, "set_to_none": True, "on_iteration": None}
+    assert defaults == {"gamma": 0.99, "steps": 20, "set_to_none": True, "on_iteration": None, "on_batch": None}
+
+
+def test_fit_on_batch_gets_the_batch_before_any_step():
+    net = net_(8)
+    calls = []
+    _, seen, snapshots, _ = fit(net, torch.optim.SGD(net.parameters(), lr=0.5), steps=2,
+                                on_batch=lambda i, e: calls.append((i, e, flat(net).clone())))
+    assert [c[0] for c in calls] == [0, 1]
+    for (i, episodes, weights), (j, seen_episodes) in zip(calls, seen):
+        assert i == j and episodes is seen_episodes          # the very batch on_iteration gets
+        assert torch.equal(weights, flat(snapshots[i]))      # no step taken yet in this iteration
 
 
 def test_fit_returns_the_episode_totals_and_seeds_once():

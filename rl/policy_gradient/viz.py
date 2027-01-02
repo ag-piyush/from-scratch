@@ -1,6 +1,7 @@
-"""What nnviz shows for one update of actor-critic with one network: a shared body under a policy head
-and a value head. run_shared's run() calls watch() when given a trace path; --trace sets that up and
-opens the viewer.
+"""What nnviz shows for one update of actor-critic with one network (a shared body under a policy head
+and a value head), and, further down, for the fitting in freezing part of that network (watch_fit).
+run_shared's run() calls watch() when given a trace path, run_freeze's run() calls watch_fit(); --trace
+sets either up and opens the viewer.
 
     uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace one-step       # one combined step per batch
     uv run python -m rl.policy_gradient.run_shared --seeds 1 --trace critic-only    # then 19 on the critic's term alone
@@ -99,11 +100,9 @@ def _terms(net, rows, grades, gamma, c):
 
 def _largest_change(before, net):
     """Panel rows: the largest change in any weight or bias of each part since `before` (a state_dict)."""
-    parts = {"Body layer 1": "body.0.", "Body layer 2": "body.2.", "Policy head": "policy_head.",
-             "Value head": "value_head."}
     now = net.state_dict()
     return {name: max(float((now[k] - before[k]).abs().max()) for k in now if k.startswith(prefix))
-            for name, prefix in parts.items()}
+            for name, prefix in PARTS.items()}
 
 
 class _Watch:
@@ -325,5 +324,197 @@ class _Watch:
                                 "This push": {f"p({name}) before": ctx["p_mid"],
                                               f"p({name}) after": logits[r].softmax(dim=0)[a],
                                               "V(s) before": ctx["v_mid"], "V(s) after": values[r, 0]},
+                                f"All {len(rows.actions)} pushes": {
+                                    "How far the policy moved: mean KL(before \u2016 after)": kl}})
+
+
+# ---------------------------------------------------------------- freezing part of the network
+#
+# What nnviz shows while fit_value_head fits the value head of a TwoHeads whose body and policy head
+# are frozen (run_freeze.py --trace; see freezing.md's Watching it). Each recorded batch follows one
+# push, picked at random, through:
+#
+#     Batch                 the frozen network on that push's observation, as it plays the batch
+#     Critic's term         the push's share of the critic's loss: autograd stops at the value head,
+#                           so the frozen body and policy head get no gradient
+#     The optimizer         before the first step, what the optimizer will do to each part: whether
+#                           it holds it, whether its .grad is None or zeros, and the step Adam will
+#                           take from what it remembers
+#     After N steps         what the batch's steps changed: the value head, and, if the optimizer
+#                           could reach them, the "frozen" body and policy head
+#
+# fit_value_head hands each played batch to on_batch before its first step; an optimizer step
+# pre-hook and post-hook do the rest, so the fitting loop is otherwise unchanged.
+
+FIT_TITLE = "Freezing part of a network · CartPole-v1"
+PARTS = {"Body layer 1": "body.0.", "Body layer 2": "body.2.", "Policy head": "policy_head.",
+         "Value head": "value_head."}
+
+
+def watch_fit(net, optimizer, tracer, iterations, seed, gamma, steps):
+    """Record one batch in every tracer.every while fit_value_head fits the TwoHeads `net`'s value head
+    with `optimizer`, with the same gamma and steps. Returns a handle: pass handle.on_batch as
+    fit_value_head's on_batch, and call handle.remove() when it's done."""
+    return _FitWatch(net, optimizer, tracer, iterations, seed, gamma, steps)
+
+
+def adam_step(optimizer, p):
+    """The change the next optimizer.step() will make to parameter p, worked out from p.grad and
+    Adam's memory of p: -lr * m_hat / (sqrt(v_hat) + eps) after Adam folds this .grad into m and v.
+    None if the optimizer doesn't hold p or p.grad is None (Adam skips it then). Plain torch.optim.Adam
+    only: raises ValueError for any other optimizer, or for amsgrad or maximize."""
+    if type(optimizer) is not torch.optim.Adam:
+        raise ValueError(f"adam_step works out torch.optim.Adam's steps only, not {type(optimizer).__name__}'s")
+    group = next((g for g in optimizer.param_groups if any(q is p for q in g["params"])), None)
+    if group is None or p.grad is None:
+        return None
+    if group["amsgrad"] or group["maximize"]:
+        raise ValueError("adam_step doesn't cover amsgrad or maximize")
+    (b1, b2), lr, eps, decay = group["betas"], float(group["lr"]), group["eps"], group["weight_decay"]
+    with torch.no_grad():
+        g = p.grad + decay * p if decay else p.grad
+        state = optimizer.state.get(p, {})
+        m = b1 * state.get("exp_avg", torch.zeros_like(p)) + (1 - b1) * g
+        v = b2 * state.get("exp_avg_sq", torch.zeros_like(p)) + (1 - b2) * g * g
+        t = float(state.get("step", 0)) + 1
+        return -lr * (m / (1 - b1 ** t)) / ((v / (1 - b2 ** t)).sqrt() + eps)
+
+
+def _what_the_optimizer_does(net, optimizer):
+    """Panel rows, one per part: does the optimizer hold it, what's in its .grad, and how far Adam will
+    step it. Also says whether any frozen part will move, and whether any frozen part is held."""
+    rows, frozen_moves, frozen_held = {}, False, False
+    for name, prefix in PARTS.items():
+        params = [p for k, p in net.named_parameters() if k.startswith(prefix)]
+        frozen = not any(p.requires_grad for p in params)
+        held = [p for p in params if any(p is q for g in optimizer.param_groups for q in g["params"])]
+        if not held:
+            rows[name] = "not in the optimizer"
+            continue
+        frozen_held |= frozen
+        if all(p.grad is None for p in held):
+            rows[name] = "in the optimizer; .grad is None, so Adam skips it"
+            continue
+        grads = "zeros" if all(p.grad is None or not p.grad.any() for p in held) else "a real gradient"
+        try:
+            steps = [adam_step(optimizer, p) for p in held]
+            size = max(float(s.abs().max()) for s in steps if s is not None)
+            rows[name] = f"in the optimizer; .grad is {grads}, so Adam steps it by up to {size:.3g}"
+            frozen_moves |= frozen and size > 0
+        except ValueError:
+            rows[name] = f"in the optimizer; .grad is {grads}"
+            frozen_moves |= frozen and grads == "zeros"
+    return rows, frozen_moves, frozen_held
+
+
+class _FitWatch:
+    def __init__(self, net, optimizer, tracer, iterations, seed, gamma, steps):
+        self.net, self.optimizer, self.tracer = net, optimizer, tracer
+        self.iterations, self.gamma, self.steps = iterations, gamma, steps
+        self.generator = torch.Generator().manual_seed(seed)  # picks the followed push; the fit's own draws are untouched
+        self.rec, self.ctx, self.k = None, None, 0
+        self.handles = [optimizer.register_step_pre_hook(self._before_step),
+                        optimizer.register_step_post_hook(self._after_step)]
+
+    def remove(self):
+        for h in self.handles:
+            h.remove()
+        self.handles = []
+
+    def on_batch(self, iteration, episodes):
+        """fit_value_head's on_batch: the batch is played, and no step has been taken on it yet."""
+        self.k, self.rec = 0, None
+        mean_return = sum(float(e.rewards.sum()) for e in episodes) / len(episodes)
+        rec = self.tracer.begin(iteration, batch=f"{iteration + 1} of {self.iterations}",
+                                **{"mean return": round(mean_return, 1)})
+        if rec is None:
+            return
+        net = self.net
+        rows = Transitions(*[torch.cat(field) for field in zip(*episodes)])
+        n = len(rows.actions)
+        r = int(torch.randint(n, (1,), generator=self.generator))
+        lengths = [len(e.actions) for e in episodes]
+        ep, step = where(lengths, r)
+        a, x0 = int(rows.actions[r]), rows.obs[r:r + 1]
+        with torch.no_grad():
+            logits, values = net(rows.obs)
+            y = float(td_targets(net.values, rows, self.gamma)[r])
+        p, v = logits[r].softmax(dim=0), float(values[r, 0])
+
+        rec.forward("Batch", rows.obs, row=r,
+                    note=f"The policy head played {len(episodes)} episodes with the body frozen, drawing every push "
+                         f"from its probabilities, and the value head is fitted on all {n} pushes, {self.steps} steps "
+                         f"on the batch. This push, picked at random, is followed through them. The player is the "
+                         f"network as the last batch left it: if the frozen weights drifted, so did the player.",
+                    groups={f"Push {r + 1} of {n}": {
+                        "Episode": f"{ep + 1} of {len(episodes)} ({lengths[ep]} steps)",
+                        "Step": f"{step} of {lengths[ep]}",
+                        "Pushed": ACTIONS[a],
+                        "p(left), p(right)": p}})
+        rec.backward("Critic\u2019s term", lambda: (net(x0)[1][0, 0] - y) ** 2,
+                     note="This push\u2019s share of the critic\u2019s loss, (V(s) \u2212 y)\u00b2 with the target y held "
+                          "constant. Only the value head still needs a gradient, so autograd stops there: the "
+                          "frozen body and policy head get none, not even a zero one. Their .grad is whatever "
+                          "zero_grad left.",
+                     groups={"This push": {"V(s)": v, "Target y = r + \u03b3 V(s\u2032)": y},
+                             "Gradient at the outputs": {
+                                 "\u2202L/\u2202 left logit": 0.0, "\u2202L/\u2202 right logit": 0.0,
+                                 "\u2202L/\u2202 V(s) = 2 (V(s) \u2212 y)": 2 * (v - y)}})
+        self.ctx = dict(rows=rows, r=r, a=a, x0=x0, played=logits, p=float(p[a]), v=v,
+                        before={k: t.detach().clone() for k, t in net.state_dict().items()})
+        self.rec = rec
+        if self.steps == 0:
+            self._finish()
+
+    def _before_step(self, optimizer, args, kwargs):
+        if self.rec is None or self.k > 0:
+            return
+        rows, frozen_moves, frozen_held = _what_the_optimizer_does(self.net, optimizer)
+        if frozen_moves:
+            note = ("requires_grad_(False) told autograd to leave the body and the policy head alone, and told the "
+                    "optimizer nothing. It still holds them, and their .grad is a tensor of zeros rather than None, "
+                    "so Adam steps them anyway on what it remembers: lr \u00d7 m\u0302 / (\u221av\u0302 + \u03b5), with m "
+                    "and v only fading by \u03b2\u2081 and \u03b2\u2082 each step.")
+        elif frozen_held:
+            note = ("The optimizer still holds the frozen body and policy head, with its memory of them, but their "
+                    ".grad is None, and Adam skips a weight with no .grad. That's all that keeps them still.")
+        else:
+            note = ("This optimizer holds only the value head, built from trainable(net): the frozen weights aren't "
+                    "its business at all, whatever their .grad says.")
+        self.rec.info("The optimizer", note=note, groups={"What the first step will do to each part": rows})
+
+    def _after_step(self, optimizer, args, kwargs):
+        if self.rec is None:
+            return
+        self.k += 1
+        if self.k == self.steps:
+            self._update()
+            self._finish()
+
+    def _finish(self):
+        self.rec.save()
+        self.rec, self.ctx = None, None
+
+    def _update(self):
+        net, ctx = self.net, self.ctx
+        rows, r, a = ctx["rows"], ctx["r"], ctx["a"]
+        name = ACTIONS[a].lower()
+        with torch.no_grad():
+            logits, values = net(rows.obs)
+        kl = float(mean_kl(ctx["played"], logits))
+        change = _largest_change(ctx["before"], net)
+        moved = change["Body layer 1"] > 0 or change["Body layer 2"] > 0 or change["Policy head"] > 0
+        if moved:
+            body = max(change["Body layer 1"], change["Body layer 2"])
+            note = (f"Frozen, and moved anyway: the largest change in a body weight is {body:.3g}. The policy head "
+                    f"reads the body, so the policy moved too, by a KL of {kl:.3g} on this batch, with not one "
+                    f"gradient behind it.")
+        else:
+            note = ("Only the value head moved. The body and the policy head are exactly where training left them, "
+                    "so the policy plays as it did.")
+        self.rec.update(f"After {self.steps} steps", ctx["x0"], note=note,
+                        groups={"Largest change in a weight or bias": change,
+                                "This push": {f"p({name}) before": ctx["p"], f"p({name}) after": logits[r].softmax(dim=0)[a],
+                                              "V(s) before": ctx["v"], "V(s) after": values[r, 0]},
                                 f"All {len(rows.actions)} pushes": {
                                     "How far the policy moved: mean KL(before \u2016 after)": kl}})
